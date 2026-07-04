@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Stream Overlay</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:1920px; height:1080px; overflow:hidden; background:transparent; }
+#stage { position:relative; width:1920px; height:1080px; }
+
+.el {
+  position:absolute;
+  transform-origin:center center;
+  /* Smooth out network jitter (~200ms RTT to distant server) by interpolating
+     position/transform updates. Duration ≈ expected update interval so each
+     new message picks up where the animation is — giving fluid motion even
+     when packets arrive in bursts.                                           */
+  transition: left 100ms linear, top 100ms linear,
+              width 100ms linear, height 100ms linear,
+              transform 100ms linear;
+}
+/* Applied during initial scene load so elements snap into place instantly   */
+.el.notransition { transition: none !important; }
+.el.hidden { display:none; }
+
+.el img  { width:100%; height:100%; display:block; object-fit:fill; }
+.el video{ width:100%; height:100%; display:block; object-fit:fill; }
+.el iframe { width:100%; height:100%; border:none; background:transparent; }
+
+.el-text {
+  width:100%; height:100%;
+  display:flex; align-items:center; justify-content:center;
+  word-break:break-word; white-space:pre-wrap; overflow:visible;
+  line-height:1.2;
+}
+
+/* Fade done via JS style.transition — no CSS animation that could fight style.transform */
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const SERVER = params.get('server') || '';
+if (!SERVER) {
+  document.body.innerHTML = '<div style="color:#f55;font:18px monospace;padding:30px">⚠ Укажи ?server=ws://... в URL</div>';
+  throw new Error('no server');
+}
+
+// YouTube IFrame API — needed so video:control events from the panel can
+// actually drive play/pause/seek/mute on embedded YouTube videos.
+let ytApiReady = false;
+let ytApiReadyCallbacks = [];
+(function loadYouTubeAPI() {
+  const tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+  window.onYouTubeIframeAPIReady = function() {
+    ytApiReady = true;
+    ytApiReadyCallbacks.forEach(cb => cb());
+    ytApiReadyCallbacks = [];
+  };
+})();
+function onYtApiReady(cb) {
+  if (ytApiReady) cb(); else ytApiReadyCallbacks.push(cb);
+}
+const ytPlayers = new Map(); // element id → YT.Player instance
+
+// VK VideoPlayer API — same idea, needed so video:control events from the
+// panel can drive play/pause/seek/mute on embedded VK videos shown here.
+let vkApiReady = false;
+let vkApiReadyCallbacks = [];
+(function loadVkVideoAPI() {
+  const tag = document.createElement('script');
+  tag.src = 'https://vk.ru/js/api/videoplayer.js';
+  tag.onload = () => {
+    vkApiReady = true;
+    vkApiReadyCallbacks.forEach(cb => cb());
+    vkApiReadyCallbacks = [];
+  };
+  document.head.appendChild(tag);
+})();
+function onVkApiReady(cb) {
+  if (vkApiReady) cb(); else vkApiReadyCallbacks.push(cb);
+}
+const vkPlayers = new Map(); // element id → VK.VideoPlayer instance
+
+// Rutube embed API — pure postMessage, no script tag. Overlay only ever
+// sends commands (relayed from the panel via video:control) and never
+// needs to read Rutube's own state back, so just the send side is needed.
+function rtSend(elId, type, data = {}) {
+  const frame = document.getElementById(`rt-${elId}`);
+  if (!frame || !frame.contentWindow) return;
+  frame.contentWindow.postMessage(JSON.stringify({ type, data }), '*');
+}
+
+const elements = new Map();
+const timerIntervals = new Map();
+
+function formatTimerValue(data) {
+  let totalSec;
+  // While paused, freeze the calculation at the moment pause was hit
+  // (pausedAtTs) instead of using the live clock — otherwise the
+  // underlying targetTs/startTs timestamps would keep ticking in the
+  // background and the displayed value would jump forward by the full
+  // pause duration the instant it's resumed.
+  const now = data.paused ? data.pausedAtTs : Date.now();
+  if (data.mode === 'countdown') {
+    totalSec = Math.max(0, Math.floor((data.targetTs - now) / 1000));
+  } else {
+    totalSec = Math.max(0, Math.floor((now - data.startTs) / 1000));
+  }
+  const days = Math.floor(totalSec / 86400);
+  const hrs  = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad  = n => String(n).padStart(2, '0');
+  const fmt  = data.format || 'hh:mm:ss';
+  if (fmt === 'hh:mm:ss') return `${pad(hrs + days*24)}:${pad(mins)}:${pad(secs)}`;
+  if (fmt === 'mm:ss')    return `${pad(mins + hrs*60 + days*1440)}:${pad(secs)}`;
+  if (fmt === 'dd hh:mm:ss') return `${days}д ${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  if (fmt === 'hh ч mm м ss с') return `${pad(hrs + days*24)} ч ${pad(mins)} м ${pad(secs)} с`;
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+}
+
+function applyTransform(el, data, instant = false) {
+  if (instant) {
+    // Disable transitions for this frame so the element snaps to its position
+    // immediately (used during initial scene load, not during live dragging).
+    el.classList.add('notransition');
+    void el.offsetWidth; // force reflow so the class takes effect before values change
+  }
+  el.style.left    = data.x + 'px';
+  el.style.top     = data.y + 'px';
+  el.style.width   = data.w + 'px';
+  el.style.height  = data.h + 'px';
+  const sx = data.flipH ? -1 : 1;
+  const sy = data.flipV ? -1 : 1;
+  el.style.transform = `rotate(${data.rotation || 0}deg) scale(${sx},${sy})`;
+  el.style.zIndex  = data.zIndex ?? 0;
+  el.style.opacity = data.opacity ?? 1;
+  if (instant) {
+    void el.offsetWidth; // flush styles before re-enabling transitions
+    el.classList.remove('notransition');
+  }
+}
+
+const loadedFonts = new Set();
+function ensureGoogleFont(family) {
+  if (!family || loadedFonts.has(family) || family === 'Segoe UI' || family === 'Arial') return;
+  loadedFonts.add(family);
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g,'+')}:ital,wght@0,400;0,700;1,400;1,700&display=swap`;
+  document.head.appendChild(link);
+}
+
+function applyTextStyle(inner, data) {
+  inner.style.fontSize   = (data.fontSize || 72) + 'px';
+  inner.style.color      = data.color || '#fff';
+  inner.style.fontWeight = data.fontWeight || '700';
+  inner.style.fontStyle  = data.italic ? 'italic' : 'normal';
+  inner.style.fontFamily = data.fontFamily || 'Segoe UI, sans-serif';
+  ensureGoogleFont(data.fontFamily);
+  const align = data.textAlign || 'left';
+  inner.style.textAlign  = align;
+  const strokeW = data.strokeWidth || 0;
+  if (strokeW > 0) {
+    inner.style.webkitTextStroke = `${strokeW}px ${data.strokeColor || '#000'}`;
+    inner.style.paintOrder = 'stroke fill';
+    inner.style.textShadow = 'none';
+  } else {
+    inner.style.webkitTextStroke = '0px transparent';
+    inner.style.textShadow = '2px 2px 0 rgba(0,0,0,.9),-2px -2px 0 rgba(0,0,0,.9),2px -2px 0 rgba(0,0,0,.9),-2px 2px 0 rgba(0,0,0,.9)';
+  }
+  inner.style.justifyContent = align==='right' ? 'flex-end' : align==='center' ? 'center' : 'flex-start';
+  inner.style.alignItems = 'flex-start';
+}
+
+function createElement(data) {
+  const wrap = document.createElement('div');
+  wrap.className = 'el';
+  wrap.dataset.id = data.id;
+
+  let inner;
+  if (data.type === 'image' || data.type === 'gif') {
+    inner = document.createElement('img');
+    inner.src = data.url;
+  } else if (data.type === 'video') {
+    inner = document.createElement('video');
+    inner.src = data.url; inner.autoplay = true; inner.loop = data.loop ?? true; inner.muted = true; inner.playsInline = true; inner.volume = 0.1;
+  } else if (data.type === 'youtube') {
+    inner = document.createElement('div');
+    inner.id = `yt-${data.id}`;
+    inner.style.cssText = 'width:100%;height:100%';
+  } else if (data.type === 'vkvideo') {
+    // Official VK VideoPlayer API — gives real play/pause/seek/mute control
+    // via video:control messages relayed from the panel, same idea as the
+    // YouTube branch above.
+    inner = document.createElement('iframe');
+    inner.id = `vk-${data.id}`;
+    inner.src = data.vkEmbedUrl || '';
+    inner.style.cssText = 'width:100%;height:100%;border:none';
+    inner.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    inner.setAttribute('allowfullscreen', '');
+  } else if (data.type === 'rutube') {
+    // Official Rutube embed API (rutube.ru/info/embed/) — pure postMessage,
+    // no script tag needed.
+    inner = document.createElement('iframe');
+    inner.id = `rt-${data.id}`;
+    inner.src = data.rutubeEmbedUrl || '';
+    inner.style.cssText = 'width:100%;height:100%;border:none';
+    inner.allow = 'clipboard-write; autoplay';
+    inner.setAttribute('allowfullscreen', '');
+  } else if (data.type === 'text') {
+    inner = document.createElement('div');
+    inner.className = 'el-text';
+    inner.textContent = data.text || '';
+    applyTextStyle(inner, data);
+  } else if (data.type === 'timer') {
+    inner = document.createElement('div');
+    inner.className = 'el-text';
+    inner.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:inherit;pointer-events:none';
+    applyTextStyle(inner, data);
+    inner.textContent = formatTimerValue(data);
+    // Always read the live entry from the elements Map rather than closing
+    // over the local 'data' parameter directly — updateElement() replaces
+    // entry.data with a brand new object on every element:update (rather
+    // than mutating in place), so a closure capturing this initial 'data'
+    // reference would silently keep ticking on stale, pre-pause/reset
+    // values forever, completely independent of any later update.
+    timerIntervals.set(data.id, setInterval(() => {
+      const live = elements.get(data.id);
+      if (live) inner.textContent = formatTimerValue(live.data);
+    }, 1000));
+  } else if (data.type === 'iframe') {
+    inner = document.createElement('iframe');
+    inner.src = data.url;
+    inner.allow = 'autoplay';
+    inner.sandbox = 'allow-scripts allow-same-origin allow-popups';
+  } else if (data.type === 'emote-grid') {
+    inner = document.createElement('div');
+    inner.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;width:100%;height:100%';
+    (data.emotes || []).forEach(e => {
+      const img = document.createElement('img');
+      img.src = e.url; img.style.cssText = `width:${data.emoteSize||112}px;height:${data.emoteSize||112}px;object-fit:contain`;
+      inner.appendChild(img);
+    });
+  }
+
+  if (inner) wrap.appendChild(inner);
+  applyTransform(wrap, data, true); // snap to position on initial load
+  if (!data.visible) wrap.classList.add('hidden');
+  
+  document.getElementById('stage').appendChild(wrap);
+  elements.set(data.id, { el: wrap, data });
+
+  if (data.type === 'youtube') {
+    onYtApiReady(() => {
+      const muteParam = data.muted === false ? 0 : 1;
+      const player = new YT.Player(`yt-${data.id}`, {
+        videoId: data.youtubeId,
+        playerVars: { autoplay: 1, mute: muteParam, controls: 0, loop: 1, playlist: data.youtubeId, playsinline: 1 },
+        events: {
+          onReady: ev => {
+            ytPlayers.set(data.id, ev.target);
+            ev.target.setVolume(10);
+            if (muteParam) ev.target.mute(); else ev.target.unMute();
+          },
+        },
+      });
+    });
+  }
+  if (data.type === 'vkvideo') {
+    onVkApiReady(() => {
+      const frame = document.getElementById(`vk-${data.id}`);
+      if (!frame) return;
+      const player = VK.VideoPlayer(frame);
+      vkPlayers.set(data.id, player);
+      player.on('inited', () => {
+        try { player.setVolume(0.1); if (data.muted === false) player.unmute(); else player.mute(); } catch {}
+      });
+    });
+  }
+  if (data.type === 'rutube') {
+    const frame = document.getElementById(`rt-${data.id}`);
+    const onMsg = (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg?.type === 'player:ready' && frame && event.source === frame.contentWindow) {
+        rtSend(data.id, data.muted === false ? 'player:unMute' : 'player:mute');
+        window.removeEventListener('message', onMsg);
+      }
+    };
+    window.addEventListener('message', onMsg);
+  }
+}
+
+function updateElement(data) {
+  const entry = elements.get(data.id);
+  if (!entry) { createElement(data); return; }
+  const { el } = entry;
+  applyTransform(el, data, true); // element:add/update — snap, not live drag
+  el.classList.toggle('hidden', !data.visible);
+  entry.data = data;
+  if (data.type === 'text') {
+    const inner = el.querySelector('.el-text');
+    if (inner) { inner.textContent = data.text || ''; applyTextStyle(inner, data); }
+  } else if (data.type === 'timer') {
+    const inner = el.querySelector('.el-text');
+    if (inner) {
+      applyTextStyle(inner, data);
+      inner.textContent = formatTimerValue(data); // immediate refresh; the running interval (set once in createElement) will keep it current going forward via elements.get()
+    }
+  }
+}
+
+function removeElement(id) {
+  const entry = elements.get(id);
+  if (!entry) return;
+  if (timerIntervals.has(id)) { clearInterval(timerIntervals.get(id)); timerIntervals.delete(id); }
+  entry.el.addEventListener('animationend', () => { entry.el.remove(); elements.delete(id); }, { once: true });
+  setTimeout(() => { if (elements.has(id)) { entry.el.remove(); elements.delete(id); } }, 400);
+}
+
+let ws;
+let pingTimer = null;
+function connect() {
+  const sep = SERVER.includes('?') ? '&' : '?';
+  ws = new WebSocket(`${SERVER}${sep}type=overlay`);
+  ws.onopen = () => {
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'ping' }));
+    }, 25000);
+  };
+  ws.onmessage = ({ data }) => {
+    try {
+      const msg = JSON.parse(data);
+      if (msg.event === 'scene') {
+        elements.forEach(e => e.el.remove()); elements.clear();
+        // sort by zIndex before creating
+        (msg.elements || []).sort((a,b)=>(a.zIndex||0)-(b.zIndex||0)).forEach(el => createElement(el));
+      } else if (msg.event === 'element:add' || msg.event === 'element:update') {
+        updateElement(msg.element);
+      } else if (msg.event === 'element:remove') {
+        removeElement(msg.id);
+      } else if (msg.event === 'element:visibility') {
+        const entry = elements.get(msg.id);
+        if (entry) { entry.el.classList.toggle('hidden', !msg.visible); entry.data.visible = msg.visible; }
+      } else if (msg.event === 'element:transform') {
+        (msg.updates || []).forEach(u => {
+          const entry = elements.get(u.id);
+          if (!entry) return;
+          Object.assign(entry.data, u);
+          applyTransform(entry.el, entry.data);
+          if (entry.data.type === 'text' && u.text !== undefined) {
+            const inner = entry.el.querySelector('.el-text');
+            if (inner) { inner.textContent = u.text || ''; applyTextStyle(inner, entry.data); }
+          }
+        });
+      } else if (msg.event === 'element:reorder') {
+        (msg.order || []).forEach((id, i) => {
+          const entry = elements.get(id);
+          if (entry) { entry.data.zIndex = i; entry.el.style.zIndex = i; }
+        });
+      } else if (msg.event === 'scene:clear') {
+        elements.forEach(e => e.el.remove()); elements.clear();
+      } else if (msg.event === 'tts') {
+        enqueueTTS(msg.text, msg.voice);
+      } else if (msg.event === 'video:control') {
+        const entry = elements.get(msg.id);
+        const vid = entry?.el.querySelector('video');
+        const ytPlayer = ytPlayers.get(msg.id);
+        const vkPlayer = vkPlayers.get(msg.id);
+        if (vid) {
+          if (typeof msg.muted === 'boolean') vid.muted = msg.muted;
+          if (typeof msg.currentTime === 'number' && Math.abs(vid.currentTime - msg.currentTime) > 0.5) {
+            vid.currentTime = msg.currentTime;
+          }
+          if (typeof msg.paused === 'boolean') {
+            if (msg.paused) vid.pause(); else vid.play().catch(() => {});
+          }
+        } else if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+          if (typeof msg.muted === 'boolean') { if (msg.muted) ytPlayer.mute(); else ytPlayer.unMute(); }
+          if (typeof msg.currentTime === 'number' && Math.abs(ytPlayer.getCurrentTime() - msg.currentTime) > 0.5) {
+            ytPlayer.seekTo(msg.currentTime, true);
+          }
+          if (typeof msg.paused === 'boolean') {
+            if (msg.paused) ytPlayer.pauseVideo(); else ytPlayer.playVideo();
+          }
+        } else if (vkPlayer) {
+          if (typeof msg.muted === 'boolean') { if (msg.muted) vkPlayer.mute(); else vkPlayer.unmute(); }
+          if (typeof msg.currentTime === 'number' && Math.abs(vkPlayer.getCurrentTime() - msg.currentTime) > 0.5) {
+            vkPlayer.seek(msg.currentTime);
+          }
+          if (typeof msg.paused === 'boolean') {
+            if (msg.paused) vkPlayer.pause(); else vkPlayer.play();
+          }
+        } else if (entry?.data.type === 'rutube') {
+          // No synchronous state to compare against before seeking — just
+          // relay every command as-is. Rutube's own dedup/no-op handling
+          // (if any) takes care of redundant identical commands.
+          if (typeof msg.muted === 'boolean') rtSend(msg.id, msg.muted ? 'player:mute' : 'player:unMute');
+          if (typeof msg.currentTime === 'number') rtSend(msg.id, 'player:setCurrentTime', { time: msg.currentTime });
+          if (typeof msg.paused === 'boolean') rtSend(msg.id, msg.paused ? 'player:pause' : 'player:play');
+        }
+      } else if (msg.event === 'timer:control') {
+        // Dedicated timer pause/resume/reset channel — this is what
+        // actually reaches the broadcast output. Mutate entry.data in
+        // place (not replaced) so the ticking interval set up in
+        // createElement, which always re-reads through elements.get(id),
+        // picks up the new paused/timestamp state on its very next tick.
+        const entry = elements.get(msg.id);
+        if (entry && entry.data.type === 'timer') {
+          if (typeof msg.paused === 'boolean') entry.data.paused = msg.paused;
+          if (msg.pausedAtTs !== undefined) entry.data.pausedAtTs = msg.pausedAtTs;
+          if (msg.targetTs !== undefined) entry.data.targetTs = msg.targetTs;
+          if (msg.startTs !== undefined) entry.data.startTs = msg.startTs;
+          const inner = entry.el.querySelector('.el-text');
+          if (inner) inner.textContent = formatTimerValue(entry.data);
+        }
+      }
+    } catch (e) { console.error('[overlay] onmessage error:', e); }
+  };
+  ws.onclose = () => { clearInterval(pingTimer); setTimeout(connect, 2000); };
+  ws.onerror = () => ws.close();
+}
+connect();
+
+// TTS via server-side Edge TTS (high-quality neural voices, selectable per
+// role/user) — falls back to the browser's Web Speech API if the server
+// request fails for any reason (offline, synth error, etc).
+const ttsQueue = [];
+let ttsSpeaking = false;
+
+function speakNext() {
+  if (ttsSpeaking || !ttsQueue.length) return;
+  ttsSpeaking = true;
+  const { text, voice } = ttsQueue.shift();
+  playEdgeTTS(text, voice)
+    .catch(() => speakWithWebSpeech(text))
+    .finally(() => { ttsSpeaking = false; speakNext(); });
+}
+
+async function playEdgeTTS(text, voice) {
+  const httpUrl = SERVER.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
+  const res = await fetch(`${httpUrl}/tts/synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice }),
+  });
+  if (!res.ok) throw new Error('TTS synth request failed');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const audio = new Audio(url);
+  await new Promise((resolve, reject) => {
+    audio.onended = resolve;
+    audio.onerror = reject;
+    audio.play().catch(reject);
+  });
+  URL.revokeObjectURL(url);
+}
+
+function speakWithWebSpeech(text) {
+  return new Promise(resolve => {
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.lang = 'ru-RU'; utt.rate = 1.05; utt.pitch = 1; utt.volume = 1;
+    utt.onend = resolve; utt.onerror = resolve;
+    speechSynthesis.speak(utt);
+  });
+}
+
+function enqueueTTS(text, voice) {
+  ttsQueue.push({ text, voice });
+  speakNext();
+}
+</script>
+</body>
+</html>

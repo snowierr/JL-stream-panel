@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stream Overlay — Admin</title>
+<style>
+:root{
+  --bg:#0e0e12;--surface:#18181f;--surface2:#22222c;--border:#2e2e3d;
+  --accent:#a855f7;--text:#e8e8f0;--muted:#6060a0;
+  --green:#22c55e;--red:#ef4444;--r:8px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:13px 'Segoe UI',system-ui,sans-serif;
+  min-height:100vh;padding:20px}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-size:18px;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--red)}
+.dot.on{background:var(--green)}
+.sub{color:var(--muted);font-size:12px;margin-bottom:18px}
+
+.connect-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:14px;margin-bottom:18px;display:flex;gap:8px;align-items:center}
+.connect-box input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;
+  color:var(--text);padding:7px 10px;font-size:12px;outline:none;font-family:inherit}
+.connect-box input:focus{border-color:var(--accent)}
+.btn{background:var(--surface2);border:1px solid var(--border);border-radius:6px;
+  color:var(--text);padding:7px 14px;font-size:12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--border)}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.btn.danger:hover{background:rgba(239,68,68,.15)}
+.btn.primary{background:rgba(168,85,247,.2);border-color:var(--accent);color:var(--accent)}
+
+.sec-title{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+  margin:18px 0 8px;font-weight:600}
+
+.session-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:12px}
+.session-card.is-overlay{border-color:#f59e0b;background:rgba(245,158,11,.06)}
+.session-color{width:12px;height:12px;border-radius:50%;flex-shrink:0}
+.session-info{flex:1;min-width:0}
+.session-nick{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.session-meta{font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all}
+.session-actions{display:flex;gap:6px;flex-shrink:0}
+.type-badge{font-size:10px;font-weight:600;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.type-badge.panel{background:var(--surface2);color:var(--muted)}
+.type-badge.overlay{background:rgba(245,158,11,.18);color:#f59e0b}
+.type-badge.editor{background:rgba(34,197,94,.18);color:var(--green)}
+.type-badge.readonly{background:var(--surface2);color:var(--muted)}
+
+.empty-state{color:var(--muted);font-size:12px;padding:20px;text-align:center;
+  background:var(--surface);border:1px dashed var(--border);border-radius:var(--r)}
+
+.ban-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:10px 14px;margin-bottom:6px;display:flex;align-items:center;gap:10px;font-size:12px}
+.ban-tag{background:var(--surface2);border-radius:5px;padding:2px 7px;font-size:11px;color:var(--muted)}
+.ban-value{flex:1;word-break:break-all;font-family:monospace;font-size:11px}
+.ban-attempts{font-size:10px;color:#f59e0b;background:rgba(245,158,11,.12);padding:2px 7px;
+  border-radius:5px;white-space:nowrap;flex-shrink:0}
+
+#toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%) translateY(60px);
+  background:var(--surface2);border:1px solid var(--border);color:var(--text);
+  padding:7px 16px;border-radius:8px;font-size:12px;transition:transform .2s;z-index:999}
+#toast.show{transform:translateX(-50%) translateY(0)}
+
+.confirm-overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;
+  align-items:center;justify-content:center;z-index:1000}
+.confirm-overlay.show{display:flex}
+.confirm-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:18px;max-width:340px;width:90%}
+.confirm-box p{margin-bottom:14px;font-size:13px;line-height:1.5}
+.confirm-box .row{display:flex;gap:8px;justify-content:flex-end}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <h1><div class="dot" id="dot"></div>Stream Overlay — Admin</h1>
+  <div class="sub" id="conn-lbl">Не подключено</div>
+
+  <div class="connect-box">
+    <input type="text" id="srv-url" placeholder="wss://адрес-сервера/admin?token=ВАШ_ADMIN_TOKEN">
+    <button class="btn primary" onclick="connect()">Подключить</button>
+  </div>
+
+  <div class="sec-title">Активные сессии (<span id="session-count">0</span>)</div>
+  <div id="sessions-list"><div class="empty-state">Нет данных — подключитесь к серверу</div></div>
+
+  <div class="sec-title">Twitch авторизация</div>
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;padding:12px;background:var(--surface);border-radius:8px;border:1px solid var(--border)" id="twitch-auth-section">
+    <span style="color:var(--muted)">Загрузка...</span>
+  </div>
+
+  <div class="sec-title">Одобренные редакторы</div>
+  <div id="editors-list"><div class="empty-state">Список пуст — все по умолчанию в режиме просмотра</div></div>
+
+  <div class="sec-title">Блокировки</div>
+  <div id="bans-list"><div class="empty-state">Список пуст</div></div>
+
+  <div class="sec-title">Канал TTS (Twitch)</div>
+  <div id="tts-channel-section" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:8px">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Сервер слушает чат этого канала на команду <b style="color:var(--text)">!tts</b></div>
+    <div style="display:flex;gap:6px">
+      <input type="text" id="tts-channel-input" placeholder="имя канала"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none"
+        onkeydown="if(event.key==='Enter')connectTtsChannel()">
+      <button class="btn primary" onclick="connectTtsChannel()" style="flex-shrink:0">Подключить</button>
+    </div>
+    <div id="tts-channel-status" style="font-size:11px;color:var(--muted);margin-top:8px">Не подключено</div>
+  </div>
+
+  <div class="sec-title">Права на !tts</div>
+  <div id="tts-perms-section" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:8px">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Кто может использовать команду <b style="color:var(--text)">!tts</b> в чате</div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">
+      <button class="btn" id="tts-perm-mods" onclick="toggleAdminTtsPerm('mods')" style="flex:1">👮 Моды</button>
+      <button class="btn" id="tts-perm-vips" onclick="toggleAdminTtsPerm('vips')" style="flex:1">💎 VIP</button>
+      <button class="btn" id="tts-perm-all"  onclick="toggleAdminTtsPerm('all')"  style="flex:1">👥 Все</button>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Конкретные ники (дополнительно)</div>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input type="text" id="tts-user-input" placeholder="ник пользователя"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none"
+        onkeydown="if(event.key==='Enter')addAdminTtsUser()">
+      <button class="btn" onclick="addAdminTtsUser()" style="flex-shrink:0">+</button>
+    </div>
+    <div id="tts-users-tags" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px"></div>
+    <button class="btn primary" onclick="saveAdminTtsPerms()" style="width:100%">Сохранить права</button>
+    <div id="tts-perms-status" style="font-size:11px;color:var(--muted);margin-top:6px;text-align:center"></div>
+  </div>
+
+  <div class="sec-title">Голоса TTS</div>
+  <div id="tts-voices-section" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:8px">
+    <div style="display:flex;gap:6px;margin-bottom:10px">
+      <select id="adm-voice-lang-group" onchange="adminLoadVoiceGroup(this.value)"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none">
+        <option value="ru">Русский</option>
+        <option value="slavic">Славянские</option>
+        <option value="fun">Разное (англ/нем/фр/исп/яп)</option>
+        <option value="all">Все языки</option>
+      </select>
+      <button class="btn" onclick="adminLoadVoices()" style="flex-shrink:0">↻</button>
+    </div>
+    <label style="font-size:11px;color:var(--muted)">Кому назначить голос</label>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <select id="adm-voice-target"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none"
+        onchange="adminSyncVoicePick()">
+        <option value="default">Базовый (по умолчанию)</option>
+        <option value="mods">Моды</option>
+        <option value="vips">VIP</option>
+      </select>
+      <select id="adm-voice-pick"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none"></select>
+    </div>
+    <button class="btn primary" style="width:100%;margin-top:8px" onclick="adminAssignVoice()">Назначить голос</button>
+
+    <label style="font-size:11px;color:var(--muted);display:block;margin-top:12px">Голос для конкретного пользователя</label>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <input type="text" id="adm-voice-user-nick" placeholder="ник"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none">
+      <select id="adm-voice-user-pick"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12px;outline:none"></select>
+    </div>
+    <button class="btn primary" style="width:100%;margin-top:8px" onclick="adminSetUserVoice()">Назначить голос нику</button>
+    <div id="adm-user-voices-list" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
+    <div id="adm-voice-status" style="font-size:11px;margin-top:6px;text-align:center"></div>
+  </div>
+
+  <div class="sec-title" style="display:flex;align-items:center;justify-content:space-between">
+    <span>Бэкапы сцены</span>
+    <button class="btn" style="font-size:10px;padding:3px 9px" onclick="loadBackups()">↻ Обновить</button>
+  </div>
+  <div id="backups-list"><div class="empty-state">Нажмите «Обновить», чтобы загрузить список</div></div>
+</div>
+
+<div id="toast"></div>
+
+<div class="confirm-overlay" id="confirm-overlay">
+  <div class="confirm-box">
+    <p id="confirm-text"></p>
+    <div class="row">
+      <button class="btn" onclick="closeConfirm()">Отмена</button>
+      <button class="btn danger" id="confirm-action-btn">Подтвердить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let ws = null;
+let sessions = [];
+let approvedEditors = [];
+let modPerms = [];
+let twitchStatus = { authenticated: false, login: null };
+let bans = { ips: [], deviceTokens: [], attempts: [] };
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function showConfirm(text, onConfirm) {
+  document.getElementById('confirm-text').textContent = text;
+  const overlay = document.getElementById('confirm-overlay');
+  overlay.classList.add('show');
+  const btn = document.getElementById('confirm-action-btn');
+  btn.onclick = () => { onConfirm(); closeConfirm(); };
+}
+function closeConfirm() {
+  document.getElementById('confirm-overlay').classList.remove('show');
+}
+
+function connect() {
+  const url = document.getElementById('srv-url').value.trim();
+  if (!url) return;
+  if (!url.includes('/admin') || !url.includes('token=')) {
+    toast('URL должен содержать /admin?token=... — иначе подключится как обычный клиент');
+    return;
+  }
+  localStorage.setItem('adminServerUrl', url);
+  if (ws) { try { ws.close(); } catch {} }
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    document.getElementById('dot').classList.add('on');
+    document.getElementById('conn-lbl').textContent = 'Подключено';
+    send({ event: 'admin:get_bans' });
+    send({ event: 'admin:get_editors' });
+    send({ event: 'admin:get_modperms' });
+    send({ event: 'admin:get_twitch_status' });
+    send({ event: 'admin:list_backups' });
+    loadAdminTtsPerms();
+    adminLoadVoices();
+    loadTtsChannelStatus();
+  };
+  ws.onclose = (e) => {
+    document.getElementById('dot').classList.remove('on');
+    document.getElementById('conn-lbl').textContent =
+      e.code === 4001 ? 'Отказано — неверный токен' : 'Не подключено';
+  };
+  ws.onerror = () => {};
+  ws.onmessage = ({ data }) => {
+    try {
+      const msg = JSON.parse(data);
+      if (msg.event === 'admin:sessions') {
+        sessions = msg.sessions || [];
+        renderSessions();
+        renderEditors(); // online/offline status depends on fresh session data too
+      } else if (msg.event === 'admin:editorlist') {
+        approvedEditors = msg.deviceTokens || [];
+        renderEditors();
+      } else if (msg.event === 'admin:modperms') {
+        modPerms = msg.deviceTokens || [];
+        renderEditors(); // re-render to update button states
+        renderTwitchSection();
+      } else if (msg.event === 'admin:twitch_status') {
+        twitchStatus = msg;
+        renderTwitchSection();
+      } else if (msg.event === 'admin:toast') {
+        toast(msg.message || '');
+      } else if (msg.event === 'admin:banlist') {
+        bans = { ips: msg.ips || [], deviceTokens: msg.deviceTokens || [], attempts: msg.attempts || [] };
+        renderBans();
+      } else if (msg.event === 'admin:backuplist') {
+        renderBackups(msg.backups || []);
+      } else if (msg.event === 'admin:restore_result') {
+        toast(msg.ok ? `Сцена восстановлена из бэкапа №${msg.slot}` : 'Не удалось восстановить — бэкап не найден');
+      }
+    } catch {}
+  };
+}
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function countryCodeToFlag(code) {
+  if (!code || code.length !== 2) return '';
+  // Converts e.g. "RU" to 🇷🇺 by mapping each letter to its Unicode
+  // "regional indicator symbol" — the standard trick for flag emoji.
+  const codePoints = [...code.toUpperCase()].map(c => 0x1F1E6 + c.charCodeAt(0) - 65);
+  return String.fromCodePoint(...codePoints);
+}
+
+function renderSessions() {
+  document.getElementById('session-count').textContent = sessions.length;
+  const list = document.getElementById('sessions-list');
+  if (!sessions.length) {
+    list.innerHTML = '<div class="empty-state">Никто не подключён</div>';
+    return;
+  }
+  list.innerHTML = sessions.map(s => {
+    const flag = countryCodeToFlag(s.geo?.countryCode);
+    const countryLabel = s.geo?.country || (s.geo === null ? 'неизвестно' : '...');
+    const isOverlay = s.clientType === 'overlay';
+    // Overlay connections (OBS browser source) have no way to type a
+    // nickname — showing "Без имени" for them was misleading. Show
+    // "Оверлей <flag>" as the name instead, since that's the one thing
+    // that actually identifies which broadcast/location it's coming from.
+    const displayName = isOverlay
+      ? `Оверлей${flag ? ' ' + flag : ''}`
+      : (s.nickname ? escapeHtml(s.nickname) : 'Без имени');
+    const typeBadge = isOverlay ? '' : `<span class="type-badge panel">🛠 Панель</span>`;
+    const accessBadge = isOverlay ? '' : (s.readonly
+      ? `<span class="type-badge readonly">👁 Только просмотр</span>`
+      : `<span class="type-badge editor">✏️ Редактор</span>`);
+    const accessBtn = isOverlay ? '' : (s.readonly
+      ? `<button class="btn primary" onclick="doApproveEditor('${s.deviceToken}', '${escapeHtml(displayName)}')">Дать доступ</button>`
+      : `<button class="btn" onclick="doRevokeEditor('${s.deviceToken}', '${escapeHtml(displayName)}')">Забрать доступ</button>`);
+    return `
+    <div class="session-card${isOverlay ? ' is-overlay' : ''}">
+      <div class="session-color" style="background:${s.color}"></div>
+      <div class="session-info">
+        <div class="session-nick">${displayName} ${typeBadge} ${accessBadge}</div>
+        <div class="session-meta">${flag ? flag + ' ' : ''}${escapeHtml(countryLabel)} · ${s.ip} · с ${fmtTime(s.connectedAt)} · ${s.deviceToken ? s.deviceToken.slice(0,8) : '—'}</div>
+      </div>
+      <div class="session-actions">
+        ${accessBtn}
+        <button class="btn" onclick="doKick('${s.clientId}')">Кикнуть</button>
+        <button class="btn danger" onclick="doBan('${s.clientId}')">Забанить</button>
+      </div>
+    </div>
+  `;
+  }).join('');
+}
+
+function renderEditors() {
+  const list = document.getElementById('editors-list');
+  if (!approvedEditors.length) {
+    list.innerHTML = '<div class="empty-state">Список пуст — все по умолчанию в режиме просмотра</div>';
+    return;
+  }
+  list.innerHTML = approvedEditors.map(dt => {
+    const liveSession = sessions.find(s => s.deviceToken === dt);
+    const name = liveSession
+      ? (liveSession.nickname ? escapeHtml(liveSession.nickname) : 'Без имени')
+      : `Устройство ${dt.slice(0,8)}`;
+    const statusDot = liveSession ? '🟢' : '⚪';
+    const hasMod = modPerms.includes(dt);
+    const modBtn = hasMod
+      ? `<button class="btn danger" onclick="doRevokeMod('${dt}', '${name}')">Доступ к ставкам ✓</button>`
+      : `<button class="btn" onclick="doGrantMod('${dt}', '${name}')">Доступ к ставкам</button>`;
+    return `
+    <div class="ban-card">
+      <span class="ban-value" style="font-family:inherit">${statusDot} ${name}</span>
+      ${modBtn}
+      <button class="btn" onclick="doRevokeEditor('${dt}', '${name}')">Забрать доступ</button>
+    </div>`;
+  }).join('');
+}
+
+function renderBans() {
+  const list = document.getElementById('bans-list');
+  const attemptsMap = new Map(bans.attempts || []);
+  const attemptBadge = (key) => {
+    const a = attemptsMap.get(key);
+    if (!a || !a.count) return '';
+    const ago = Math.max(0, Math.round((Date.now() - a.lastAttempt) / 60000));
+    const agoLabel = ago < 1 ? 'меньше минуты назад' : `${ago} мин. назад`;
+    return `<span class="ban-attempts" title="Попыток подключиться после блокировки">⟳ ${a.count} (${agoLabel})</span>`;
+  };
+  const ipRows = bans.ips.map(ip => `
+    <div class="ban-card">
+      <span class="ban-tag">IP</span>
+      <span class="ban-value">${ip}</span>
+      ${attemptBadge(`ip:${ip}`)}
+      <button class="btn" onclick="doUnban({ip:'${ip}'})">Снять</button>
+    </div>`);
+  const dtRows = bans.deviceTokens.map(dt => `
+    <div class="ban-card">
+      <span class="ban-tag">Устройство</span>
+      <span class="ban-value">${dt}</span>
+      ${attemptBadge(`dt:${dt}`)}
+      <button class="btn" onclick="doUnban({deviceToken:'${dt}'})">Снять</button>
+    </div>`);
+  const rows = [...ipRows, ...dtRows];
+  list.innerHTML = rows.length ? rows.join('') : '<div class="empty-state">Список пуст</div>';
+}
+
+function escapeHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+function doKick(clientId) {
+  const s = sessions.find(s => s.clientId === clientId);
+  showConfirm(`Отключить сессию "${s?.nickname || 'без имени'}" (${s?.ip})? Пользователь сможет переподключиться.`, () => {
+    send({ event: 'admin:kick', clientId });
+    toast('Сессия отключена');
+  });
+}
+
+function doBan(clientId) {
+  const s = sessions.find(s => s.clientId === clientId);
+  showConfirm(`Заблокировать "${s?.nickname || 'без имени'}" по IP и устройству (${s?.ip})? Это переживёт переподключение.`, () => {
+    send({ event: 'admin:ban', clientId });
+    toast('Пользователь заблокирован');
+  });
+}
+
+function doUnban(payload) {
+  send({ event: 'admin:unban', ...payload });
+  toast('Блокировка снята');
+}
+
+function doApproveEditor(deviceToken, name) {
+  if (!deviceToken) return toast('У этой сессии нет device-токена');
+  send({ event: 'admin:approve_editor', deviceToken });
+  toast(`${name} теперь может редактировать`);
+}
+
+function doRevokeEditor(deviceToken, name) {
+  if (!deviceToken) return toast('У этой сессии нет device-токена');
+  showConfirm(`Забрать доступ на редактирование у "${name}"? Текущие правки будут прерваны.`, () => {
+    send({ event: 'admin:revoke_editor', deviceToken });
+    toast(`${name} переведён в режим только просмотра`);
+  });
+}
+
+function doGrantMod(deviceToken, name) {
+  if (!deviceToken) return toast('У этой сессии нет device-токена');
+  send({ event: 'admin:grant_mod', deviceToken });
+  toast(`${name} получил доступ к модерским функциям`);
+}
+
+function doRevokeMod(deviceToken, name) {
+  if (!deviceToken) return toast('У этой сессии нет device-токена');
+  showConfirm(`Забрать у "${name}" доступ к ставкам/опросам?`, () => {
+    send({ event: 'admin:revoke_mod', deviceToken });
+    toast(`${name}: доступ к ставкам отозван`);
+  });
+}
+
+function renderTwitchSection() {
+  const el = document.getElementById('twitch-auth-section');
+  if (!el) return;
+  const modAuthUrl = twitchStatus.modAuthUrl;
+  const bcastAuthUrl = twitchStatus.broadcasterAuthUrl;
+
+  if (!modAuthUrl) {
+    el.innerHTML = `<span style="color:var(--muted);font-size:12px">Загрузка...</span>`;
+    return;
+  }
+
+  const modRow = twitchStatus.mod_authenticated
+    ? `<span style="color:var(--green)">✅ Ты: <b>${twitchStatus.mod_login}</b></span>
+       <button class="btn" onclick="window.open('${modAuthUrl}','_blank')" style="margin-left:8px">Переавторизовать</button>`
+    : `<span style="color:var(--red)">❌ Ты не авторизован</span>
+       <button class="btn primary" onclick="window.open('${modAuthUrl}','_blank')" style="margin-left:8px">🔑 Войти</button>`;
+
+  const bcastRow = twitchStatus.broadcaster_authenticated
+    ? `<span style="color:var(--green)">✅ Стример: <b>${twitchStatus.broadcaster_login}</b></span>
+       <button class="btn" onclick="send({event:'admin:reconnect_eventsub'})" style="margin-left:8px">↻ EventSub</button>
+       <button class="btn" onclick="window.open('${bcastAuthUrl}','_blank')" style="margin-left:4px">Переавторизовать</button>
+       <button class="btn danger" onclick="revokeBroadcaster()" style="margin-left:4px">Завершить сессию</button>`
+    : `<span style="color:var(--muted)">❌ Стример не авторизован</span>
+       <button class="btn primary" onclick="copyBroadcasterLink('${bcastAuthUrl}')" style="margin-left:8px">📋 Ссылка стримеру</button>`;
+
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">${modRow}</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${bcastRow}</div>`;
+}
+
+function revokeBroadcaster() {
+  showConfirm('Завершить сессию стримера? Токен будет удалён с сервера, ставки и опросы перестанут работать до повторной авторизации.', () => {
+    send({ event: 'admin:revoke_broadcaster' });
+    toast('Сессия стримера завершена');
+  });
+}
+
+function setTwitchBroadcaster() {
+  const login = document.getElementById('broadcaster-login-input')?.value?.trim();
+  if (!login) return toast('Введи логин стримера');
+  send({ event: 'admin:set_broadcaster', login });
+  toast(`Ищу ${login}...`);
+}
+
+function copyBroadcasterLink(url) {
+  if (!url || url.startsWith('/')) {
+    toast('Ошибка: URL сервера ещё не загружен, попробуй через секунду');
+    return;
+  }
+  navigator.clipboard?.writeText(url).then(() => toast('Ссылка скопирована — отправь стримеру')).catch(() => {
+    prompt('Скопируй ссылку вручную:', url);
+  });
+}
+
+let adminTtsPerms = { mods: true, vips: false, all: false };
+let adminTtsUsers = [];
+
+async function connectTtsChannel() {
+  const channel = document.getElementById('tts-channel-input').value.trim();
+  if (!channel) return;
+  const statusEl = document.getElementById('tts-channel-status');
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/channel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel }),
+    });
+    const data = await r.json();
+    if (data.ok) {
+      statusEl.textContent = `✅ Подключено к #${data.channel}`;
+      statusEl.style.color = 'var(--green)';
+    } else throw new Error();
+  } catch {
+    statusEl.textContent = 'Ошибка подключения';
+    statusEl.style.color = 'var(--red)';
+  }
+}
+
+async function loadTtsChannelStatus() {
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/status`);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.channel) {
+      document.getElementById('tts-channel-input').value = d.channel;
+      const statusEl = document.getElementById('tts-channel-status');
+      statusEl.textContent = `✅ Подключено к #${d.channel}`;
+      statusEl.style.color = 'var(--green)';
+    }
+  } catch {}
+}
+
+function getHttpBase() {
+  // Derive the HTTP base URL from the WebSocket URL entered in the connect field.
+  // wss://host/admin?token=... → https://host
+  const raw = document.getElementById('srv-url').value.trim();
+  return raw.replace(/^wss?:\/\//, m => m === 'wss://' ? 'https://' : 'http://').split('/admin')[0];
+}
+
+async function loadAdminTtsPerms() {
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/perms`);
+    if (!r.ok) return;
+    const data = await r.json();
+    adminTtsPerms = { ...data.perms };
+    adminTtsUsers = data.users || [];
+    renderAdminTtsPerms();
+  } catch {}
+}
+
+function renderAdminTtsPerms() {
+  ['mods','vips','all'].forEach(p => {
+    const btn = document.getElementById(`tts-perm-${p}`);
+    if (btn) btn.classList.toggle('primary', !!adminTtsPerms[p]);
+  });
+  const tags = document.getElementById('tts-users-tags');
+  if (!tags) return;
+  tags.innerHTML = adminTtsUsers.map(u => `
+    <span style="background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:2px 8px;font-size:11px;display:inline-flex;align-items:center;gap:5px">
+      ${escapeHtml(u)}
+      <span style="cursor:pointer;color:var(--muted)" onclick="removeAdminTtsUser('${escapeHtml(u)}')">✕</span>
+    </span>
+  `).join('');
+}
+
+function toggleAdminTtsPerm(p) {
+  adminTtsPerms[p] = !adminTtsPerms[p];
+  renderAdminTtsPerms();
+}
+
+function addAdminTtsUser() {
+  const input = document.getElementById('tts-user-input');
+  const nick = input.value.trim().toLowerCase();
+  if (!nick || adminTtsUsers.includes(nick)) { input.value = ''; return; }
+  adminTtsUsers.push(nick);
+  input.value = '';
+  renderAdminTtsPerms();
+}
+
+function removeAdminTtsUser(nick) {
+  adminTtsUsers = adminTtsUsers.filter(u => u !== nick);
+  renderAdminTtsPerms();
+}
+
+async function saveAdminTtsPerms() {
+  const status = document.getElementById('tts-perms-status');
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/perms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ perms: adminTtsPerms, users: adminTtsUsers }),
+    });
+    if (r.ok) {
+      status.textContent = 'Сохранено ✓';
+      status.style.color = 'var(--green)';
+    } else throw new Error();
+  } catch {
+    status.textContent = 'Ошибка сохранения';
+    status.style.color = 'var(--red)';
+  }
+  setTimeout(() => { status.textContent = ''; }, 2500);
+}
+
+let adminAllVoices = [];
+let adminFilteredVoices = [];
+let adminVoices = { default: null, mods: null, vips: null, users: {} };
+
+async function adminLoadVoices() {
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/voices`);
+    if (!r.ok) return;
+    const data = await r.json();
+    if (!data.ok) return;
+    adminAllVoices = data.voices;
+    adminLoadVoiceGroup(document.getElementById('adm-voice-lang-group').value);
+    // Also load current voice assignments
+    const rs = await fetch(`${getHttpBase()}/tts/status`);
+    if (rs.ok) {
+      const d = await rs.json();
+      if (d.voices) adminVoices = { ...adminVoices, ...d.voices };
+      adminSyncVoicePick();
+      renderAdmUserVoices();
+    }
+  } catch {}
+}
+
+const LANG_FILTERS = {
+  ru:     v => v.Locale?.toLowerCase().startsWith('ru-'),
+  slavic: v => ['uk-','be-','bg-','pl-','cs-','sr-'].some(p => v.Locale?.toLowerCase().startsWith(p)),
+  fun:    v => ['en-','de-','fr-','es-','ja-'].some(p => v.Locale?.toLowerCase().startsWith(p)),
+  all:    () => true,
+};
+function adminLoadVoiceGroup(group) {
+  const fn = LANG_FILTERS[group] || LANG_FILTERS.all;
+  adminFilteredVoices = adminAllVoices.filter(fn);
+  const opts = adminFilteredVoices.map(v => `<option value="${v.ShortName}">${v.FriendlyName || v.ShortName}</option>`).join('');
+  document.getElementById('adm-voice-pick').innerHTML = opts;
+  document.getElementById('adm-voice-user-pick').innerHTML = opts;
+  adminSyncVoicePick();
+}
+
+function adminSyncVoicePick() {
+  const target = document.getElementById('adm-voice-target').value;
+  const pick = document.getElementById('adm-voice-pick');
+  const current = adminVoices[target];
+  if (current) pick.value = current;
+}
+
+async function adminAssignVoice() {
+  const target = document.getElementById('adm-voice-target').value;
+  const voice  = document.getElementById('adm-voice-pick').value;
+  adminVoices[target] = voice;
+  await adminSaveVoices();
+}
+
+async function adminSetUserVoice() {
+  const nick  = document.getElementById('adm-voice-user-nick').value.trim().toLowerCase();
+  const voice = document.getElementById('adm-voice-user-pick').value;
+  if (!nick) return;
+  adminVoices.users = adminVoices.users || {};
+  adminVoices.users[nick] = voice;
+  document.getElementById('adm-voice-user-nick').value = '';
+  renderAdmUserVoices();
+  await adminSaveVoices();
+}
+
+function renderAdmUserVoices() {
+  const list = document.getElementById('adm-user-voices-list');
+  const users = adminVoices.users || {};
+  const entries = Object.entries(users);
+  if (!entries.length) { list.innerHTML = ''; return; }
+  list.innerHTML = entries.map(([nick, voice]) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--border)">
+      <span style="font-size:11px"><b>${escapeHtml(nick)}</b>: ${escapeHtml(voice.split('-').slice(-1)[0] || voice)}</span>
+      <button class="btn" style="font-size:10px;padding:2px 6px" onclick="adminRemoveUserVoice('${escapeHtml(nick)}')">✕</button>
+    </div>
+  `).join('');
+}
+
+async function adminRemoveUserVoice(nick) {
+  delete (adminVoices.users || {})[nick];
+  renderAdmUserVoices();
+  await adminSaveVoices();
+}
+
+async function adminSaveVoices() {
+  const status = document.getElementById('adm-voice-status');
+  try {
+    const r = await fetch(`${getHttpBase()}/tts/voices/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voices: adminVoices }),
+    });
+    if (r.ok) {
+      status.textContent = 'Сохранено ✓'; status.style.color = 'var(--green)';
+    } else throw new Error();
+  } catch {
+    status.textContent = 'Ошибка'; status.style.color = 'var(--red)';
+  }
+  setTimeout(() => { status.textContent = ''; }, 2000);
+}
+
+function loadBackups() {
+  send({ event: 'admin:list_backups' });
+}
+
+function fmtRelative(ms) {
+  const mins = Math.round((Date.now() - ms) / 60000);
+  if (mins < 1) return 'меньше минуты назад';
+  if (mins < 60) return `${mins} мин. назад`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} ч. назад`;
+  return `${Math.round(hours / 24)} дн. назад`;
+}
+
+function renderBackups(backups) {
+  const list = document.getElementById('backups-list');
+  if (!backups || !backups.length) {
+    list.innerHTML = '<div class="empty-state">Бэкапов пока нет</div>';
+    return;
+  }
+  list.innerHTML = backups.map(b => `
+    <div class="ban-card">
+      <span class="ban-tag">№${b.slot}</span>
+      <span class="ban-value" style="font-family:inherit">${b.elementCount} элемент(ов) · ${fmtRelative(b.mtime)}</span>
+      <button class="btn primary" onclick="doRestoreBackup(${b.slot})">Восстановить</button>
+    </div>
+  `).join('');
+}
+
+function doRestoreBackup(slot) {
+  showConfirm(`Восстановить сцену из бэкапа №${slot}? Текущая сцена будет заменена (но тоже сохранится как новый бэкап перед заменой).`, () => {
+    send({ event: 'admin:restore_backup', slot });
+  });
+}
+
+window.addEventListener('load', () => {
+  const saved = localStorage.getItem('adminServerUrl');
+  if (saved) {
+    document.getElementById('srv-url').value = saved;
+    setTimeout(connect, 200);
+  }
+});
+</script>
+</body>
+</html>
