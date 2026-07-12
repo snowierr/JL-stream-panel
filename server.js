@@ -41,6 +41,7 @@ const PRESETS_FILE = path.join(process.env.SCENE_DATA_DIR || __dirname, 'presets
 const TWITCH_FILE      = path.join(process.env.SCENE_DATA_DIR || __dirname, 'twitch_token.json');
 const TWITCH_BCAST_FILE = path.join(process.env.SCENE_DATA_DIR || __dirname, 'twitch_bcast_token.json');
 const MODPERMS_FILE    = path.join(process.env.SCENE_DATA_DIR || __dirname, 'modperms.json');
+const LAYOUTS_FILE     = path.join(process.env.SCENE_DATA_DIR || __dirname, 'layouts.json');
 
 // ── Presets ───────────────────────────────────────────────
 // Named snapshots of the full scene. Stored as a plain object
@@ -170,6 +171,30 @@ function saveScene() {
     console.log(`[SCENE] save failed: ${e.message}`);
   }
 }
+
+// ── Layouts (scene reference overlays, editor-only) ────────────────────────
+let layoutsList = []; // [{id, name, zones:[{id,name,x,y,w,h,color}]}]
+
+function loadLayouts() {
+  try {
+    layoutsList = JSON.parse(fs.readFileSync(LAYOUTS_FILE, 'utf8'));
+    console.log(`[LAYOUTS] loaded ${layoutsList.length} layouts`);
+  } catch { layoutsList = []; }
+}
+
+function saveLayouts() {
+  try { fs.writeFileSync(LAYOUTS_FILE, JSON.stringify(layoutsList, null, 2)); }
+  catch (e) { console.warn('[LAYOUTS] save failed:', e.message); }
+}
+
+function broadcastLayouts(exclude = null) {
+  const payload = JSON.stringify({ event: 'layouts:update', layouts: layoutsList });
+  for (const client of wss.clients) {
+    if (client !== exclude && client.readyState === 1) client.send(payload);
+  }
+}
+
+loadLayouts();
 
 function loadScene() {
   try {
@@ -449,6 +474,8 @@ wss.on('connection', (ws, req) => {
   }
   console.log(`[GROUP-DEBUG] sending initial scene to new connection: ${scene.size} elements, ${groups.size} groups`);
   ws.send(JSON.stringify({ event: 'scene', elements: [...scene.values()], groups: [...groups.values()] }));
+  // Send layouts to every editor (all can view; modPerm can edit)
+  ws.send(JSON.stringify({ event: 'layouts:update', layouts: layoutsList }));
   broadcastSessionsToAdmins();
 
   ws.on('message', (raw) => {
@@ -704,6 +731,40 @@ function handleMessage(msg, sender, session) {
       }
       broadcast(msg, sender);
       dirtySave();
+      break;
+    }
+    case 'layouts:save': {
+      // Only editors with modPerm may create/edit layouts
+      if (!modPermTokens.has(session?.deviceToken)) {
+        sender.send(JSON.stringify({ event: 'layouts:error', message: 'Нет прав для редактирования макетов' }));
+        break;
+      }
+      const incoming = msg.layout;
+      if (!incoming?.id || !incoming?.name) break;
+      const idx = layoutsList.findIndex(l => l.id === incoming.id);
+      if (idx >= 0) layoutsList[idx] = incoming;
+      else layoutsList.push(incoming);
+      saveLayouts();
+      // Broadcast updated list to all clients
+      for (const client of wss.clients) {
+        if (client.readyState === 1)
+          client.send(JSON.stringify({ event: 'layouts:update', layouts: layoutsList }));
+      }
+      console.log(`[LAYOUTS] saved layout "${incoming.name}" (${incoming.zones?.length || 0} zones)`);
+      break;
+    }
+    case 'layouts:delete': {
+      if (!modPermTokens.has(session?.deviceToken)) {
+        sender.send(JSON.stringify({ event: 'layouts:error', message: 'Нет прав для удаления макетов' }));
+        break;
+      }
+      layoutsList = layoutsList.filter(l => l.id !== msg.id);
+      saveLayouts();
+      for (const client of wss.clients) {
+        if (client.readyState === 1)
+          client.send(JSON.stringify({ event: 'layouts:update', layouts: layoutsList }));
+      }
+      console.log(`[LAYOUTS] deleted layout ${msg.id}`);
       break;
     }
     case 'cursor:move': {
@@ -1638,12 +1699,8 @@ function connectEventSub(url) {
         console.log(`[EVENTSUB] session ready: ${eventSubSessionId}`);
         subscribeEventSub();
         eventSubPingTimer = setInterval(() => {
-          if (eventSubWs?.readyState === 1) {
-            // WS protocol-level ping — prevents Railway's proxy from killing
-            // the connection as "idle" (same approach used for the TTS IRC socket)
-            try { eventSubWs.ping(); } catch {}
-          }
-        }, 20000);
+          if (eventSubWs?.readyState === 1) eventSubWs.send(JSON.stringify({ type: 'PING' }));
+        }, 60000);
       } else if (type === 'session_reconnect') {
         console.log('[EVENTSUB] server requested reconnect');
         connectEventSub(msg.payload.session.reconnect_url);
@@ -1718,13 +1775,8 @@ async function subscribeEventSub() {
     }
   }
 
-  // On every EventSub (re)connect: sync the cache with API truth where possible.
-  //   - For rewards we can access (our Client-ID): replace their cache entries
-  //     with fresh UNFULFILLED data from the API, removing any stale fulfilled items.
-  //   - For rewards we can't access (403, created via Twitch Dashboard): keep their
-  //     existing EventSub-delivered entries — the user can still see and dismiss them.
-  //     These may be stale after a disconnect window, but that's the only option since
-  //     the API won't give us their state.
+  // After subscribing, load existing UNFULFILLED redemptions into cache
+  // so clients that connect later see history, not just post-boot events.
   if (broadcasterToken.access_token && bid) {
     setTimeout(async () => {
       try {
@@ -1732,26 +1784,16 @@ async function subscribeEventSub() {
         for (const r of rewardsData?.data || []) {
           try {
             const rd = await twitchApi('GET', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${r.id}&status=UNFULFILLED&first=50`);
-            // API access confirmed — replace all cache entries for this reward
-            // with the authoritative UNFULFILLED list (removes fulfilled/stale ones).
-            redemptionsCache = redemptionsCache.filter(c => c.reward?.id !== r.id);
             for (const item of rd?.data || []) {
               const data = { id: item.id, status: item.status, user: item.user_name, userId: item.user_id, reward: { id: item.reward.id, title: item.reward.title, cost: item.reward.cost }, input: item.user_input, redeemedAt: item.redeemed_at };
               if (!redemptionsCache.find(c => c.id === data.id)) redemptionsCache.push(data);
             }
-          } catch (e) {
-            if (e.message?.includes('403')) {
-              // No API access (reward not ours) — keep existing EventSub entries as-is.
-              // They may be stale after a disconnect but user can dismiss them manually.
-            } else {
-              console.warn(`[TWITCH-MOD] preload failed for reward ${r.id}:`, e.message);
-            }
-          }
+          } catch {}
         }
-        console.log(`[TWITCH-MOD] cache synced after EventSub reconnect: ${redemptionsCache.length} items`);
+        console.log(`[TWITCH-MOD] preloaded ${redemptionsCache.length} redemptions into cache`);
         broadcastToModClients({ event: 'twitch:redemptions_list', data: redemptionsCache });
-      } catch (e) { console.warn('[TWITCH-MOD] cache sync failed:', e.message); }
-    }, 2000);
+      } catch (e) { console.warn('[TWITCH-MOD] preload failed:', e.message); }
+    }, 2000); // slight delay to ensure subscriptions are active first
   }
 }
 
@@ -1765,10 +1807,7 @@ function handleEventSubNotification(payload) {
 
   if (type?.startsWith('channel.channel_points_custom_reward_redemption')) {
     const data = {
-      id: event.id,
-      // EventSub sends lowercase ('fulfilled','canceled','unfulfilled') but Helix API
-      // and our own code use uppercase — normalise here so comparisons are consistent.
-      status: event.status?.toUpperCase(),
+      id: event.id, status: event.status,
       user: event.user_name, userId: event.user_id,
       reward: { id: event.reward.id, title: event.reward.title, cost: event.reward.cost },
       input: event.user_input, redeemedAt: event.redeemed_at,
@@ -1836,52 +1875,33 @@ async function handleTwitchAction(msg, session, ws) {
       case 'twitch:get_rewards': {
         const bid = broadcasterToken.broadcaster_id;
         if (!bid) throw new Error('Стример должен авторизоваться в админке');
-        if (msg.event === 'twitch:approve_redemption' || msg.event === 'twitch:reject_redemption') {
-          const newStatus = msg.event === 'twitch:approve_redemption' ? 'FULFILLED' : 'CANCELED';
-          try {
-            result = await twitchApi('PATCH', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${msg.rewardId}&id=${msg.redemptionId}`, { status: newStatus });
-          } catch (e) {
-            if (e.message.includes('403')) {
-              // Reward was not created by our app — can't manage via API.
-              // Remove from our cache anyway so the mod can dismiss it from the panel.
-              redemptionsCache = redemptionsCache.filter(r => r.id !== msg.redemptionId);
-              broadcastToModClients({ event: 'twitch:redemption', data: { id: msg.redemptionId, status: newStatus } });
-              ws.send(JSON.stringify({ event: 'twitch:action_ok', action: msg.event, managedLocally: true }));
-              return;
-            }
-            throw e;
-          }
+        if (msg.event === 'twitch:approve_redemption') {
+          result = await twitchApi('PATCH', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${msg.rewardId}&id=${msg.redemptionId}`, { status: 'FULFILLED' });
+        } else if (msg.event === 'twitch:reject_redemption') {
+          result = await twitchApi('PATCH', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${msg.rewardId}&id=${msg.redemptionId}`, { status: 'CANCELED' });
         } else if (msg.event === 'twitch:get_redemptions') {
           console.log(`[TWITCH-MOD] get_redemptions: rewardId=${msg.rewardId}`);
           if (msg.rewardId) {
             result = await twitchApi('GET', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${msg.rewardId}&status=UNFULFILLED&first=50`);
             ws.send(JSON.stringify({ event: 'twitch:redemptions_list', data: result?.data || [] }));
           } else {
-            // EventSub cache is the authoritative source — works for ALL rewards regardless
-            // of which app created them (API returns 403 for rewards not created by our Client-ID).
-            // We start with the cache and supplement with API results where accessible.
-            const merged = [...redemptionsCache];
-            try {
-              const rewardsData = await twitchApi('GET', `/channel_points/custom_rewards?broadcaster_id=${bid}`);
-              const rewards = rewardsData?.data || [];
-              console.log(`[TWITCH-MOD] found ${rewards.length} total rewards`);
-              for (const r of rewards) {
-                try {
-                  const rd = await twitchApi('GET', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${r.id}&status=UNFULFILLED&first=50`);
-                  for (const item of (rd?.data || [])) {
-                    const d = { id: item.id, status: item.status, user: item.user_name, userId: item.user_id, reward: { id: item.reward.id, title: item.reward.title, cost: item.reward.cost }, input: item.user_input, redeemedAt: item.redeemed_at };
-                    if (!merged.find(c => c.id === d.id)) merged.push(d);
-                  }
-                } catch (e) {
-                  // 403 = reward created by another app — silently skip, EventSub still delivers events for it
-                  if (!e.message.includes('403')) console.warn(`[TWITCH-MOD] failed to get redemptions for reward ${r.id}:`, e.message);
-                }
+            // Fetch ALL rewards (not just API-manageable ones) then get redemptions
+            const rewardsData = await twitchApi('GET', `/channel_points/custom_rewards?broadcaster_id=${bid}`);
+            const rewards = rewardsData?.data || [];
+            console.log(`[TWITCH-MOD] found ${rewards.length} total rewards`);
+            const all = [];
+            for (const r of rewards) {
+              try {
+                const rd = await twitchApi('GET', `/channel_points/custom_rewards/redemptions?broadcaster_id=${bid}&reward_id=${r.id}&status=UNFULFILLED&first=50`);
+                const items = rd?.data || [];
+                console.log(`[TWITCH-MOD] reward "${r.title}" (${r.id}): API returned ${JSON.stringify(rd).slice(0,300)}`);
+                all.push(...items);
+              } catch (e) {
+                console.warn(`[TWITCH-MOD] failed to get redemptions for reward ${r.id}:`, e.message);
               }
-            } catch (e) {
-              console.warn('[TWITCH-MOD] could not fetch rewards list:', e.message);
             }
-            console.log(`[TWITCH-MOD] total unfulfilled redemptions: ${merged.length} (${redemptionsCache.length} from EventSub cache)`);
-            ws.send(JSON.stringify({ event: 'twitch:redemptions_list', data: merged }));
+            console.log(`[TWITCH-MOD] total unfulfilled redemptions: ${all.length}`);
+            ws.send(JSON.stringify({ event: 'twitch:redemptions_list', data: all }));
           }
           return;
         } else if (msg.event === 'twitch:get_rewards') {
@@ -1976,15 +1996,6 @@ async function handleTwitchAction(msg, session, ws) {
           status: 'CANCELED',
         });
         break;
-      }
-      case 'twitch:resync_eventsub': {
-        // Mod-triggered EventSub reconnect — useful when pending redemptions
-        // were missed during a disconnect window. Reconnecting forces a fresh
-        // EventSub session; Twitch sometimes replays recent events on reconnect.
-        console.log('[EVENTSUB] resync requested by mod client');
-        connectEventSub();
-        ws.send(JSON.stringify({ event: 'twitch:action_ok', action: msg.event }));
-        return; // skip the generic action_ok below
       }
     }
     ws.send(JSON.stringify({ event: 'twitch:action_ok', action: msg.event, data: result }));

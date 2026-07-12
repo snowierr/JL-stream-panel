@@ -2,6 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;400;600;700;900&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stream Overlay Panel</title>
 <style>
@@ -51,8 +53,6 @@ body{background:var(--bg);color:var(--text);font:13px 'Segoe UI',system-ui,sans-
 .dot.on{background:var(--green)}
 .conn-lbl{font-size:11px;color:var(--muted)}
 .srv-wrap{margin-left:auto;display:flex;gap:6px;align-items:center}
-.srv-row{display:flex;gap:6px;align-items:center}
-#hdr-mobile-toggle{display:none}
 .srv-wrap input{background:var(--bg);border:1px solid var(--border);border-radius:6px;
   color:var(--text);padding:4px 8px;font-size:12px;width:240px;outline:none}
 
@@ -177,6 +177,7 @@ input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:v
 /* Text editor ("Шрифт и стиль") — floating popover above the props bar on
    desktop, overridden to a full bottom sheet in the mobile media query. */
 #text-editor-overlay{position:fixed;left:50%;bottom:64px;right:auto;transform:translateX(-50%)}
+#opacity-overlay{position:fixed;left:50%;bottom:64px;right:auto;transform:translateX(-50%)}
 #text-editor-card{width:480px}
 
 /* Read-only mode: dim and disable editing controls, leave viewing/selection/navigation intact */
@@ -282,7 +283,33 @@ body.readonly-mode .c-el{cursor:default}
   color:#0a0a0a;white-space:nowrap;font-weight:600}
 
 /* Toast */
-#toast{position:fixed;bottom:14px;left:50%;max-width:420px;text-align:center;transform:translateX(-50%) translateY(120px);
+/* ── Layout overlay ──────────────────────────────────────────────────────── */
+#layout-overlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:6}
+#layout-overlay.edit-mode{z-index:20}
+.lz{position:absolute;box-sizing:border-box;border:2px solid;border-radius:4px;cursor:default}
+.lz-label{position:absolute;top:4px;left:6px;font-size:11px;font-weight:600;opacity:.85;
+  text-shadow:0 1px 3px rgba(0,0,0,.7);pointer-events:none;white-space:nowrap;overflow:hidden;max-width:calc(100% - 12px)}
+/* Edit mode: zones are interactive */
+#layout-overlay.edit-mode{pointer-events:auto}
+#layout-overlay.edit-mode .lz{cursor:move}
+/* Selected zone gets resize handles */
+.lz.lz-selected{outline:2px dashed rgba(255,255,255,.6);outline-offset:1px}
+.lz-handle{position:absolute;width:10px;height:10px;background:#fff;border:1px solid #666;border-radius:2px;z-index:2}
+.lz-handle[data-dir="nw"]{top:-5px;left:-5px;cursor:nw-resize}
+.lz-handle[data-dir="ne"]{top:-5px;right:-5px;cursor:ne-resize}
+.lz-handle[data-dir="se"]{bottom:-5px;right:-5px;cursor:se-resize}
+.lz-handle[data-dir="sw"]{bottom:-5px;left:-5px;cursor:sw-resize}
+/* Drawing ghost */
+#lz-ghost{position:absolute;border:2px dashed #a855f7;border-radius:4px;background:rgba(168,85,247,.1);pointer-events:none;display:none;z-index:21}
+/* Toolbar layout controls */
+#layout-toolbar{display:flex;align-items:center;gap:4px}
+#layout-select{background:var(--surface2);border:1px solid var(--border);border-radius:6px;
+  color:var(--text);padding:4px 6px;font-size:12px;outline:none;cursor:pointer;max-width:130px}
+/* Zone edit popover */
+#zone-popover{position:fixed;z-index:300;background:var(--surface);border:1px solid var(--border);
+  border-radius:10px;padding:12px 14px;box-shadow:0 6px 20px rgba(0,0,0,.4);min-width:220px;display:none}
+
+#toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%) translateY(60px);
   background:var(--surface2);border:1px solid var(--border);color:var(--text);
   padding:7px 16px;border-radius:8px;font-size:12px;transition:transform .2s;z-index:9999;pointer-events:none}
 #toast.show{transform:translateX(-50%) translateY(0)}
@@ -297,25 +324,10 @@ body.readonly-mode .c-el{cursor:default}
    ══════════════════════════════════════════ */
 @media (max-width: 768px) {
   body{overflow-x:hidden}
-  .hdr{padding:6px 10px;gap:6px;flex-wrap:wrap;align-items:center}
+  .hdr{padding:6px 10px;gap:6px;flex-wrap:wrap}
   .hdr h1{font-size:12px}
-  /* Toggle button visible only on mobile */
-  #hdr-mobile-toggle{display:inline-flex}
-  /* srv-wrap: collapsible two-row panel, hidden by default */
-  .srv-wrap{
-    order:10;width:100%;margin-left:0;min-width:0;
-    flex-direction:column;gap:0;align-items:stretch;
-    overflow:hidden;transition:max-height .2s ease;
-    max-height:0; /* collapsed by default */
-  }
-  .srv-wrap.hdr-open{max-height:80px}
-  /* Each row: full-width flex row with gap */
-  .srv-row{display:flex;gap:6px;align-items:center;width:100%}
-  .srv-row-theme{padding-top:6px}
-  .srv-row-server{padding-top:6px}
-  .srv-row-theme select{flex:1;width:100%;min-width:0}
+  .srv-wrap{width:100%;margin-left:0;order:10;min-width:0}
   .srv-wrap input{flex:1;width:auto;min-width:0}
-  #my-nickname{max-width:90px;flex-shrink:0}
   .srv-wrap button{flex-shrink:0}
 
   /* Desktop toolbar (undo/redo/zoom/tools) collapses into the mobile
@@ -393,6 +405,16 @@ body.readonly-mode .c-el{cursor:default}
     max-height:70vh;pointer-events:auto;box-shadow:none;
   }
   #te-columns{grid-template-columns:1fr!important}
+  #opacity-overlay{
+    position:fixed;left:0;right:0;bottom:0;top:auto;
+    transform:translateY(110%);transition:transform .25s ease;
+    pointer-events:none;
+  }
+  #opacity-overlay.mobile-open{transform:translateY(0)}
+  #opacity-card{
+    width:100%;max-width:none;border-radius:14px 14px 0 0;
+    pointer-events:auto;box-shadow:none;
+  }
 
   #media-settings-fields{width:100%;grid-column:1/-1;display:grid!important;grid-template-columns:repeat(2,1fr);gap:6px;align-items:center}
   #media-settings-fields .prop-sep{display:none}
@@ -425,25 +447,6 @@ body.readonly-mode .c-el{cursor:default}
     z-index:40;overflow-y:auto;
   }
   #mobile-more-sheet.mobile-open{transform:translateY(0)}
-
-  /* Mod panel becomes a bottom sheet on mobile, same pattern as other sheets */
-  /* !important needed on position/overflow to beat the element's inline style   */
-  #mod-panel{
-    display:flex !important;
-    position:fixed !important;left:0;right:0;bottom:56px;top:auto;
-    width:100% !important;max-width:100vw !important;min-width:0 !important;
-    height:auto;max-height:85vh;
-    border-left:none !important;border-right:none;border-top:1px solid var(--border);
-    border-radius:14px 14px 0 0;
-    transform:translateY(110%);transition:transform .25s ease;
-    z-index:41;
-    overflow-y:auto !important;overflow-x:hidden !important;
-    flex-direction:column !important;box-sizing:border-box;
-    flex-shrink:0 !important;
-  }
-  #mod-panel.mobile-open{transform:translateY(0)}
-  #mod-panel *{min-width:0;box-sizing:border-box}
-  .mod-panel-resizer{display:none}
 }
 @media (min-width: 769px) {
   #mobile-bottom-nav, #mobile-sheet-backdrop { display: none; }
@@ -457,27 +460,17 @@ body.readonly-mode .c-el{cursor:default}
   <div class="dot" id="dot"></div>
   <h1>Stream Overlay</h1>
   <span class="conn-lbl" id="conn-lbl">Не подключено</span>
-  <!-- Mobile-only toggle — collapses the theme+server rows -->
-  <button id="hdr-mobile-toggle" class="btn-xs icon-only" onclick="toggleMobileHdr()" title="Настройки подключения" style="margin-left:auto">
-    <i data-lucide="settings-2" id="hdr-toggle-icon"></i>
-  </button>
-  <div class="srv-wrap" id="srv-wrap">
-    <!-- Row 1: theme -->
-    <div class="srv-row srv-row-theme">
-      <select id="theme-select" onchange="applyTheme(this.value)" title="Тема оформления"
-        style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:5px 8px;font-size:12px;outline:none;cursor:pointer;flex:1">
-        <option value="">Обычная</option>
-        <option value="layered">Слоистая глубина</option>
-        <option value="pastel">Мягкий пастельный</option>
-        <option value="skeuo">Скевоморфные переключатели</option>
-      </select>
-    </div>
-    <!-- Row 2: server connection -->
-    <div class="srv-row srv-row-server">
-      <input type="text" id="my-nickname" placeholder="Твой ник" style="width:100px;flex-shrink:0" oninput="onNicknameInput(this.value)">
-      <input type="text" id="srv-url" placeholder="ws://localhost:3000" style="flex:1;min-width:0">
-      <button class="btn-xs" onclick="reconnect()" style="flex-shrink:0">Подключить</button>
-    </div>
+  <div class="srv-wrap">
+    <select id="theme-select" onchange="applyTheme(this.value)" title="Тема оформления"
+      style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:5px 8px;font-size:12px;outline:none;cursor:pointer">
+      <option value="">Обычная</option>
+      <option value="layered">Слоистая глубина</option>
+      <option value="pastel">Мягкий пастельный</option>
+      <option value="skeuo">Скевоморфные переключатели</option>
+    </select>
+    <input type="text" id="my-nickname" placeholder="Твой ник" style="width:100px" oninput="onNicknameInput(this.value)">
+    <input type="text" id="srv-url" placeholder="ws://localhost:3000">
+    <button class="btn-xs" onclick="reconnect()">Подключить</button>
   </div>
 </div>
 
@@ -514,6 +507,14 @@ body.readonly-mode .c-el{cursor:default}
   <input type="text" id="twitch-ref-channel" placeholder="имя канала" style="width:110px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:5px 8px;font-size:12px;outline:none" onkeydown="if(event.key==='Enter')applyTwitchRefChannel()" onblur="applyTwitchRefChannel()">
   <div class="tool-sep" id="mod-toolbar-sep" style="display:none"></div>
   <div class="tool" id="mod-toolbar-btn" title="Модераторская панель" onclick="toggleModPanel()" style="display:none"><i data-lucide="shield"></i></div>
+  <div class="tool-sep"></div>
+  <!-- Layout reference overlays — visible to all editors, editable by modPerm -->
+  <div id="layout-toolbar">
+    <select id="layout-select" onchange="onLayoutSelectChange()" title="Макет сцены">
+      <option value="">Макет выкл.</option>
+    </select>
+    <div class="tool" id="layout-edit-btn" title="Редактировать макеты" onclick="toggleLayoutEditMode()" style="display:none"><i data-lucide="pencil-ruler"></i></div>
+  </div>
 </div>
 
 <div class="main">
@@ -630,6 +631,7 @@ body.readonly-mode .c-el{cursor:default}
           <button class="btn-xs" style="height:30px;width:30px;margin:0;flex-shrink:0;padding:0" onclick="load7tv()">→</button>
         </div>
         <div style="margin-top:6px;font-size:11px;color:var(--muted)" id="emote-status">Не загружено</div>
+        <button class="btn-xs" style="margin-top:6px;width:100%" id="7tv-refresh-btn" style="display:none" onclick="refresh7tv()"><i data-lucide="refresh-cw"></i>Обновить эмоуты</button>
       </div>
       <div class="sec">
         <div class="sec-title">Эмоуты <span id="emote-count-lbl" style="color:var(--muted);font-weight:400"></span></div>
@@ -652,6 +654,9 @@ body.readonly-mode .c-el{cursor:default}
           <div id="twitch-ref-mount" style="width:100%;height:100%;pointer-events:none"></div>
         </div>
       </div>
+      <!-- Layout reference overlay — editor-only, never sent to overlay.html -->
+      <div id="layout-overlay"></div>
+      <div id="lz-ghost"></div>
       <div class="sel-box" id="sel-box"></div>
       <div class="rubber"  id="rubber"></div>
       <div class="group-handles" id="group-handles"></div>
@@ -671,7 +676,6 @@ body.readonly-mode .c-el{cursor:default}
     <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0">
       <i data-lucide="shield" style="width:14px;height:14px"></i>
       <span style="font-weight:600;font-size:12px;flex:1">Мод. панель</span>
-      <button class="btn-xs icon-only" onclick="modResyncEventsub()" title="Переподключить EventSub (обновить очередь заявок)"><i data-lucide="refresh-cw"></i></button>
       <button class="btn-xs icon-only" onclick="toggleModPanel()" title="Скрыть"><i data-lucide="x"></i></button>
     </div>
     <div style="display:flex;border-bottom:1px solid var(--border);flex-shrink:0">
@@ -690,9 +694,9 @@ body.readonly-mode .c-el{cursor:default}
         </div>
         <div style="font-size:11px;font-weight:600;margin-bottom:6px;color:var(--muted)">Новая ставка</div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px">
-          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Монетка',['Орёл','Решка'])"><i data-lucide="coins"></i>Монетка</button>
-          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Победит?',['Победит','Проиграет'])"><i data-lucide="trophy"></i>Победа</button>
-          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Как думаешь?',['Да','Нет'])"><i data-lucide="circle-check"></i>Да/Нет</button>
+          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Монетка',['Орёл','Решка'])">🪙 Монетка</button>
+          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Победит?',['Победит','Проиграет'])">🏆 Победа</button>
+          <button class="btn-xs" style="font-size:10px" onclick="modPredPreset('Как думаешь?',['Да','Нет'])">✅ Да/Нет</button>
         </div>
         <input type="text" id="mod-pred-new-title" placeholder="Вопрос..." style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text);padding:5px 8px;font-size:11px;outline:none;box-sizing:border-box;margin-bottom:5px">
         <div id="mod-pred-outcomes-inputs">
@@ -712,18 +716,8 @@ body.readonly-mode .c-el{cursor:default}
 
       <!-- Rewards/redemptions tab -->
       <div id="mod-body-rewards" style="display:none">
-        <div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:8px">
-          <div id="mod-info-banner" style="flex:1;background:var(--surface2);border-radius:6px;overflow:hidden;max-height:26px;transition:max-height .2s ease">
-            <div style="height:26px;display:flex;align-items:center;padding:0 2px 0 8px;gap:4px;cursor:pointer;flex-shrink:0" onclick="toggleModInfoBanner()">
-              <i data-lucide="info" style="width:11px;height:11px;color:var(--muted);flex-shrink:0"></i>
-              <span style="flex:1;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">О заявках</span>
-              <button class="btn-xs icon-only" id="mod-info-toggle" style="width:22px;height:22px;flex-shrink:0;pointer-events:none"><i data-lucide="chevron-down" style="width:11px;height:11px"></i></button>
-            </div>
-            <div style="font-size:10px;color:var(--muted);padding:0 8px 8px 8px">
-              Заявки появляются автоматически когда зрители покупают награды. Для подтверждения/отклонения нужно чтобы награда была создана через то же Twitch-приложение (Client-ID).
-            </div>
-          </div>
-          <button class="btn-xs icon-only" onclick="modLoadRedemptions()" title="Обновить список заявок" style="flex-shrink:0"><i data-lucide="refresh-cw"></i></button>
+        <div style="font-size:10px;color:var(--muted);margin-bottom:8px;padding:8px;background:var(--surface2);border-radius:6px">
+          Заявки появляются автоматически когда зрители покупают награды. Для подтверждения/отклонения нужно чтобы награда была создана через то же Twitch-приложение (Client-ID).
         </div>
         <div id="mod-redemptions-list"><div style="font-size:11px;color:var(--muted);text-align:center;padding:20px 0">Ожидание заявок от зрителей...</div></div>
       </div>
@@ -739,6 +733,7 @@ body.readonly-mode .c-el{cursor:default}
     <button class="btn-xs" id="media-settings-btn" onclick="toggleMediaSettings()"><i data-lucide="settings"></i>Настройки медиа</button>
     <div class="prop-sep"></div>
     <button class="btn-xs" onclick="toggleVisSelected()" id="vis-btn"><i data-lucide="eye-off"></i>Скрыть</button>
+    <button class="btn-xs icon-only" id="opacity-btn" onclick="openOpacityEditor()" title="Прозрачность"><i data-lucide="blend"></i></button>
     <button class="btn-xs" id="magnet-btn" style="display:none" onclick="toggleMagnet()" title="Примагничивать к краям стрим-зоны при перетаскивании"><i data-lucide="magnet"></i>Магнит</button>
     <button class="btn-xs" id="iframe-preview-btn" style="display:none" onclick="toggleIframePreview()"><i data-lucide="search"></i>Превью</button>
     <button class="btn-xs" id="video-player-btn" style="display:none" onclick="vpToggleDock()" title="Управление видео"><i data-lucide="film"></i>Плеер</button>
@@ -770,6 +765,53 @@ body.readonly-mode .c-el{cursor:default}
 </div>
 
 <div id="toast"></div>
+
+<!-- Zone properties popover (shown when a zone is selected in edit mode) -->
+<div id="zone-popover" onmousedown="event.stopPropagation()">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <span style="font-weight:600;font-size:13px">Зона</span>
+    <button class="btn-xs icon-only" onclick="deleteSelectedZone()" title="Удалить зону" style="color:var(--red)"><i data-lucide="trash-2"></i></button>
+  </div>
+  <label style="font-size:11px;color:var(--muted)">Название</label>
+  <input type="text" id="zone-name-input" class="prop-in" style="width:100%;margin-bottom:8px" placeholder="Вебка, Игра…" oninput="onZoneNameInput()">
+  <label style="font-size:11px;color:var(--muted)">Цвет рамки</label>
+  <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap" id="zone-color-swatches"></div>
+</div>
+
+<!-- Layout manager modal (create / rename / delete layouts) -->
+<div id="layout-manager" style="display:none;position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.55);align-items:center;justify-content:center">
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;min-width:320px;max-width:420px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <span style="font-weight:600;font-size:14px"><i data-lucide="pencil-ruler" style="width:14px;height:14px;vertical-align:-2px"></i> Макеты сцены</span>
+      <button class="btn-xs icon-only" onclick="closeLayoutManager()"><i data-lucide="x"></i></button>
+    </div>
+    <div id="layout-manager-list" style="margin-bottom:12px;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>
+    <div style="display:flex;gap:6px">
+      <input type="text" id="new-layout-name" class="prop-in" style="flex:1" placeholder="Название нового макета…" onkeydown="if(event.key==='Enter')createNewLayout()">
+      <button class="btn-xs btn-primary" onclick="createNewLayout()"><i data-lucide="plus"></i>Создать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Opacity editor — desktop: fixed popup above props bar; mobile: bottom sheet -->
+<div id="opacity-overlay" style="display:none;z-index:200;pointer-events:none">
+  <div id="opacity-card" style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 20px;box-shadow:0 8px 28px rgba(0,0,0,.45);pointer-events:auto;min-width:260px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <span style="font-weight:600;font-size:13px"><i data-lucide="blend" style="width:13px;height:13px;vertical-align:-2px"></i> Прозрачность</span>
+      <button class="btn-xs icon-only" onclick="closeOpacityEditor()"><i data-lucide="x"></i></button>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px">
+      <input type="range" id="opa-slider" min="0" max="100" step="1"
+             style="flex:1;accent-color:var(--accent);cursor:pointer" oninput="opaSliderChanged()">
+      <input type="number" id="opa-num" min="0" max="100" step="1"
+             style="width:54px;text-align:right" class="prop-in" oninput="opaNumChanged()">
+      <span style="font-size:12px;color:var(--muted);flex-shrink:0">%</span>
+    </div>
+    <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:10px;color:var(--muted)">
+      <span>Невидимый</span><span>Полностью видимый</span>
+    </div>
+  </div>
+</div>
 
 <!-- Mobile-only UI: bottom nav bar + backdrop for sheets. Hidden entirely on
      desktop via the @media (min-width:769px) rule above. Reuses the exact
@@ -838,10 +880,6 @@ body.readonly-mode .c-el{cursor:default}
       <button class="btn-xs" style="flex:1" onclick="groupSelected()"><i data-lucide="folder-plus"></i>Сгруппировать</button>
       <button class="btn-xs" style="flex:1" onclick="ungroupSelected()"><i data-lucide="folder-output"></i>Разгруппировать</button>
     </div>
-    <div class="sec-title" id="mobile-mod-section" style="display:none;margin-top:14px">Мод. панель</div>
-    <div id="mobile-mod-row" style="display:none;margin-top:8px">
-      <button class="btn-xs" style="width:100%" onclick="mobileNavTap('mod')"><i data-lucide="shield"></i>Открыть мод. панель</button>
-    </div>
     <div class="sec-title" style="margin-top:14px" id="mobile-element-section-title">Выделенный элемент</div>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
       <button class="btn-xs" id="video-player-btn-mobile" style="display:none;flex:1" onclick="vpToggleDock();closeMobileSheets()"><i data-lucide="film"></i>Плеер</button>
@@ -877,6 +915,7 @@ body.readonly-mode .c-el{cursor:default}
 
         <label style="margin-top:10px">Шрифт</label>
         <select id="te-fontfamily" onchange="teFontChanged()">
+          <option value="Unbounded">Unbounded (стандартный)</option>
           <option value="Segoe UI">Segoe UI (системный)</option>
           <option value="Arial">Arial (системный)</option>
           <option value="Roboto">Roboto</option>
@@ -1693,6 +1732,7 @@ function reconnect() {
         hasMod = !!msg.hasMod;
         applyReadonlyState();
         applyModState();
+        applyLayoutEditorAccess(hasMod);
       } else if (msg.event === 'access:changed') {
         isReadonly = !!msg.readonly;
         applyReadonlyState();
@@ -1700,9 +1740,10 @@ function reconnect() {
       } else if (msg.event === 'mod:access_changed') {
         hasMod = !!msg.hasMod;
         applyModState();
+        applyLayoutEditorAccess(hasMod);
         toast(hasMod ? '🎯 Тебе выдан доступ к модерским функциям' : 'Доступ к модерским функциям отозван');
       } else if (msg.event === 'twitch:redemption') {
-        if (['CANCELED','FULFILLED'].includes(msg.data.status?.toUpperCase())) {
+        if (msg.data.status === 'CANCELED' || msg.data.status === 'FULFILLED') {
           modRedemptions = modRedemptions.filter(r => r.id !== msg.data.id);
         } else {
           const idx = modRedemptions.findIndex(r => r.id === msg.data.id);
@@ -1724,13 +1765,12 @@ function reconnect() {
       } else if (msg.event === 'twitch:prediction_none') {
         modCurrentPrediction = null;
         renderModPrediction();
+      } else if (msg.event === 'layouts:update') {
+        handleLayoutsUpdate(msg.layouts);
+      } else if (msg.event === 'layouts:error') {
+        toast('⚠️ ' + msg.message);
       } else if (msg.event === 'twitch:action_ok') {
-        if (msg.action === 'twitch:resync_eventsub') {
-          // After resync, wait 3s then reload redemptions (fresh EventSub session)
-          setTimeout(() => modLoadRedemptions(), 3000);
-        } else {
-          toast(msg.managedLocally ? '↩️ Убрано из панели (управляй на Twitch)' : '✅ Действие выполнено');
-        }
+        toast('✅ Действие выполнено');
       } else if (msg.event === 'twitch:error') {
         toast('❌ ' + (msg.message || 'Ошибка Twitch API'));
       } else if (msg.event === 'cursor:update') {
@@ -1997,7 +2037,7 @@ function applyTextStyle(inner, data) {
   inner.style.color           = data.color || '#fff';
   inner.style.fontWeight      = data.fontWeight || '700';
   inner.style.fontStyle       = data.italic ? 'italic' : 'normal';
-  inner.style.fontFamily      = data.fontFamily || 'Segoe UI, sans-serif';
+  inner.style.fontFamily      = data.fontFamily || 'Unbounded, sans-serif';
   ensureGoogleFont(data.fontFamily);
   const align = data.textAlign || 'left';
   inner.style.textAlign       = align;
@@ -2369,7 +2409,7 @@ function addFromSidebar() {
       mode, targetTs, startTs, format, originalDurationMs, originalOffsetMs,
       paused: false, pausedAtTs: null,
       fontSize: 96, color: '#ffffff', fontWeight: '700', textAlign: 'center',
-      fontFamily: 'Segoe UI, sans-serif', italic: false, strokeWidth: 0, strokeColor: '#000',
+      fontFamily: 'Unbounded', italic: false, strokeWidth: 0, strokeColor: '#000',
       w: 480, h: 140,
     }));
     return;
@@ -3473,6 +3513,58 @@ function vpCloseDock() {
 // ═══════════════════════════════════════════
 const GOOGLE_FONTS_LIST = ['Roboto','Montserrat','Oswald','Bebas Neue','Anton','Pacifico','Caveat','Press Start 2P','Russo One'];
 
+function openOpacityEditor() {
+  if (!selected.size) return;
+  const id = [...selected][0];
+  const d = elements.get(id)?.data;
+  if (!d) return;
+  const pct = Math.round((d.opacity ?? 1) * 100);
+  document.getElementById('opa-slider').value = pct;
+  document.getElementById('opa-num').value = pct;
+  const ov = document.getElementById('opacity-overlay');
+  ov.style.display = 'flex';
+  requestAnimationFrame(() => ov.classList.add('mobile-open'));
+  if (window.lucide) lucide.createIcons({ el: ov });
+}
+
+function closeOpacityEditor() {
+  const ov = document.getElementById('opacity-overlay');
+  ov.classList.remove('mobile-open');
+  // Wait for CSS transition on mobile before hiding
+  setTimeout(() => { if (!ov.classList.contains('mobile-open')) ov.style.display = 'none'; }, 300);
+}
+
+function _opaApply(pct) {
+  if (!selected.size) return;
+  const val = Math.max(0, Math.min(100, pct)) / 100;
+  selected.forEach(id => {
+    const entry = elements.get(id);
+    if (!entry) return;
+    entry.data.opacity = val;
+    if (entry.domEl) entry.domEl.style.opacity = val;
+  });
+  // Sync the existing popa field in media-settings
+  const popaEl = document.getElementById('popa');
+  if (popaEl) popaEl.value = val.toFixed(2);
+  // scheduleTransformSync batches via rAF and sends element:transform
+  // with all fields including opacity to server → overlay
+  scheduleTransformSync();
+}
+
+function opaSliderChanged() {
+  const pct = +document.getElementById('opa-slider').value;
+  document.getElementById('opa-num').value = pct;
+  _opaApply(pct);
+}
+
+function opaNumChanged() {
+  let pct = +document.getElementById('opa-num').value;
+  pct = Math.max(0, Math.min(100, pct));
+  document.getElementById('opa-num').value = pct;
+  document.getElementById('opa-slider').value = pct;
+  _opaApply(pct);
+}
+
 function openTextEditor() {
   if (selected.size !== 1) return;
   const d = elements.get([...selected][0])?.data;
@@ -3484,7 +3576,7 @@ function openTextEditor() {
   document.getElementById('te-strokewidth').value = d.strokeWidth || 0;
   document.getElementById('te-strokecolor').value = d.strokeColor || '#000000';
 
-  const fam = d.fontFamily || 'Segoe UI';
+  const fam = d.fontFamily || 'Unbounded';
   const sel = document.getElementById('te-fontfamily');
   const customInput = document.getElementById('te-fontfamily-custom');
   if ([...sel.options].some(o => o.value === fam)) {
@@ -3784,7 +3876,7 @@ function startInlineTextEdit(id) {
     // Measure true size using ruler
     ruler.style.fontSize   = (entry.data.fontSize || 32) + 'px';
     ruler.style.fontWeight = entry.data.fontWeight || '700';
-    ruler.style.fontFamily = entry.data.fontFamily || 'Segoe UI, sans-serif';
+    ruler.style.fontFamily = entry.data.fontFamily || 'Unbounded, sans-serif';
     ruler.style.lineHeight = '1.2';
     ruler.textContent = entry.data.text || ' ';
     const needed_w = Math.max(60,  ruler.offsetWidth  + 16);
@@ -4016,71 +4108,23 @@ function applyModState() {
   const panel = document.getElementById('mod-panel');
   const modBtn = document.getElementById('mod-toolbar-btn');
   const modSep = document.getElementById('mod-toolbar-sep');
-  const mobileModSection = document.getElementById('mobile-mod-section');
-  const mobileModRow = document.getElementById('mobile-mod-row');
   if (!panel) return;
   if (hasMod) {
     if (modBtn) modBtn.style.display = '';
     if (modSep) modSep.style.display = '';
-    if (mobileModSection) mobileModSection.style.display = '';
-    if (mobileModRow) mobileModRow.style.display = '';
   } else {
-    if (window.innerWidth >= 769) panel.style.display = 'none';
-    panel.classList.remove('mobile-open');
+    panel.style.display = 'none';
     if (modBtn) modBtn.style.display = 'none';
     if (modSep) modSep.style.display = 'none';
-    if (mobileModSection) mobileModSection.style.display = 'none';
-    if (mobileModRow) mobileModRow.style.display = 'none';
   }
   if (window.lucide) lucide.createIcons();
 }
 
 let modPredRefreshTimer = null;
 
-let mobileHdrOpen = false;
-function toggleMobileHdr() {
-  mobileHdrOpen = !mobileHdrOpen;
-  const wrap = document.getElementById('srv-wrap');
-  const icon = document.getElementById('hdr-toggle-icon');
-  if (!wrap) return;
-  wrap.classList.toggle('hdr-open', mobileHdrOpen);
-  if (icon) {
-    icon.setAttribute('data-lucide', mobileHdrOpen ? 'x' : 'settings-2');
-    if (window.lucide) lucide.createIcons({ el: icon.parentElement });
-  }
-}
-
-function modResyncEventsub() {
-  send({ event: 'twitch:resync_eventsub' });
-  toast('🔄 Переподключение EventSub...');
-}
-
-let modInfoBannerCollapsed = true; // collapsed by default
-function toggleModInfoBanner() {
-  modInfoBannerCollapsed = !modInfoBannerCollapsed;
-  const banner  = document.getElementById('mod-info-banner');
-  const toggle  = document.getElementById('mod-info-toggle');
-  if (!banner || !toggle) return;
-  banner.style.maxHeight = modInfoBannerCollapsed ? '26px' : '200px';
-  toggle.innerHTML = modInfoBannerCollapsed
-    ? '<i data-lucide="chevron-down" style="width:11px;height:11px"></i>'
-    : '<i data-lucide="chevron-up"   style="width:11px;height:11px"></i>';
-  if (window.lucide) lucide.createIcons();
-}
-
 function toggleModPanel() {
   const panel = document.getElementById('mod-panel');
   if (!panel) return;
-  const isMobile = window.innerWidth < 769;
-  if (isMobile) {
-    if (panel.classList.contains('mobile-open')) {
-      closeMobileSheets();
-    } else {
-      mobileNavTap('mod');
-    }
-    return;
-  }
-  // Desktop: toggle display
   const visible = panel.style.display === 'flex';
   if (visible) {
     panel.style.display = 'none';
@@ -4104,10 +4148,6 @@ function switchModTab(tab) {
   if (tab === 'predictions') {
     send({ event: 'twitch:get_prediction' });
     modPredRefreshTimer = setInterval(() => send({ event: 'twitch:get_prediction' }), 5000);
-  } else if (tab === 'rewards') {
-    modLoadRedemptions();
-    // Poll every 15s so the queue stays in sync even if EventSub misses an event
-    modPredRefreshTimer = setInterval(() => modLoadRedemptions(true), 15000);
   }
 }
 
@@ -4132,26 +4172,16 @@ function initModPanelResizer() {
 }
 
 // ── Redemptions ──────────────────────────────────────────────
-function modLoadRedemptions(silent = false) {
-  if (!silent) {
-    // Manual/initial load: show loading placeholder and force re-render on response.
-    // For background polls (silent=true) we skip this so there's no visual flash —
-    // the snapshot check in renderModRedemptions will update only if data changed.
-    _lastRenderedRedemptions = '';
-    const list = document.getElementById('mod-redemptions-list');
-    if (list) list.innerHTML = '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0">Загрузка...</div>';
-  }
+function modLoadRedemptions() {
+  // No rewardId — server will fetch all manageable rewards and aggregate
   send({ event: 'twitch:get_redemptions' });
+  const list = document.getElementById('mod-redemptions-list');
+  if (list) list.innerHTML = '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px 0">Загрузка...</div>';
 }
 
-let _lastRenderedRedemptions = '';
 function renderModRedemptions() {
   const list = document.getElementById('mod-redemptions-list');
   if (!list) return;
-  // Skip re-render if data hasn't changed — prevents visual flash from 15s polling
-  const snapshot = JSON.stringify(modRedemptions);
-  if (snapshot === _lastRenderedRedemptions) return;
-  _lastRenderedRedemptions = snapshot;
   // Show all received redemptions — we rely on EventSub for delivery,
   // not API filtering, so all statuses are shown.
   if (!modRedemptions.length) {
@@ -4163,13 +4193,7 @@ function renderModRedemptions() {
       <div class="mod-rd-user">${escLayerName(r.user)}</div>
       <div class="mod-rd-reward">${escLayerName(r.reward.title)} — ${r.reward.cost} pts</div>
       ${r.input ? `<div class="mod-rd-input">"${escLayerName(r.input)}"</div>` : ''}
-      <div class="mod-rd-actions">
-        <button class="btn-xs" style="background:rgba(34,197,94,.18);color:var(--green);border-color:rgba(34,197,94,.3)" onclick="modApproveRedemption('${r.id}','${r.reward.id}')"><i data-lucide="check" style="width:12px;height:12px"></i>Принять</button>
-        <button class="btn-xs" style="background:rgba(239,68,68,.18);color:var(--red);border-color:rgba(239,68,68,.3)" onclick="modRejectRedemption('${r.id}','${r.reward.id}')"><i data-lucide="x" style="width:12px;height:12px"></i>Отклонить</button>
-      </div>
     </div>`).join('');
-  // Lucide doesn't watch for DOM changes — re-scan the list after each render
-  if (window.lucide) lucide.createIcons({ el: list });
 }
 
 function modApproveRedemption(redemptionId, rewardId) {
@@ -4298,7 +4322,6 @@ function modResolvePrediction(winningOutcomeId) {
   renderModPrediction();
 }
 
-let _lastPredSnapshot = '';
 function renderModPrediction() {
   const active = document.getElementById('mod-pred-active');
   const titleEl = document.getElementById('mod-pred-title');
@@ -4306,17 +4329,10 @@ function renderModPrediction() {
   const actionsEl = document.getElementById('mod-pred-actions');
   if (!active) return;
   if (!modCurrentPrediction || !['ACTIVE','LOCKED'].includes(modCurrentPrediction.status)) {
-    if (active.style.display !== 'none') {
-      active.style.display = 'none';
-      _lastPredSnapshot = '';
-    }
+    active.style.display = 'none';
     modCurrentPrediction = null;
     return;
   }
-  // Skip full DOM rebuild if nothing has changed — prevents 5s blink
-  const snapshot = JSON.stringify(modCurrentPrediction);
-  if (snapshot === _lastPredSnapshot) return;
-  _lastPredSnapshot = snapshot;
   active.style.display = 'block';
   const p = modCurrentPrediction;
   console.log('[MOD] renderModPrediction:', p.status, 'outcomes:', p.outcomes?.length, JSON.stringify(p.outcomes?.map(o=>o.title)));
@@ -4367,9 +4383,9 @@ function renderModPrediction() {
         ${!isLocked ? `<button class="btn-xs" style="flex:1" onclick="modLockPrediction()"><i data-lucide="lock"></i>Закрыть ставки</button>` : ''}
         <button class="btn-xs" style="flex:1;color:var(--red)" onclick="modCancelPrediction()"><i data-lucide="x"></i>Отменить</button>
       </div>`;
+    if (window.lucide) lucide.createIcons();
   }
-  // Scope to just the active prediction block — avoids full-page icon rescan every 5s
-  if (window.lucide) lucide.createIcons({ el: active });
+  if (window.lucide) lucide.createIcons();
 }
 
 function escLayerName(s) {
@@ -4631,10 +4647,11 @@ function closeMobileSheets() {
   document.getElementById('sidebar').classList.remove('mobile-open');
   document.getElementById('props-bar').classList.remove('mobile-open');
   document.getElementById('mobile-more-sheet').classList.remove('mobile-open');
-  document.getElementById('mod-panel')?.classList.remove('mobile-open');
   document.getElementById('mobile-sheet-backdrop').classList.remove('show');
   document.querySelectorAll('#mobile-bottom-nav .mnav-btn').forEach(b => b.classList.remove('active'));
-  if (mobileActiveSheet === 'mod') { clearInterval(modPredRefreshTimer); }
+  // Close opacity overlay if open as a bottom sheet
+  const _opaOv = document.getElementById('opacity-overlay');
+  if (_opaOv) { _opaOv.classList.remove('mobile-open'); setTimeout(() => { if (!_opaOv.classList.contains('mobile-open')) _opaOv.style.display='none'; }, 300); }
   mobileActiveSheet = null;
 }
 
@@ -4655,14 +4672,6 @@ function mobileNavTap(target) {
   } else if (target === 'more') {
     document.getElementById('mobile-more-sheet').classList.add('mobile-open');
     document.getElementById('mnav-more').classList.add('active');
-  } else if (target === 'mod') {
-    document.getElementById('mod-panel').classList.add('mobile-open');
-    document.getElementById('mnav-more').classList.add('active');
-    if (window.lucide) lucide.createIcons();
-    // Start the same refresh timers as desktop toggleModPanel
-    send({ event: 'twitch:get_prediction' });
-    clearInterval(modPredRefreshTimer);
-    modPredRefreshTimer = setInterval(() => send({ event: 'twitch:get_prediction' }), 5000);
   }
   mobileActiveSheet = target;
 }
@@ -4753,6 +4762,14 @@ function parse7tvEmotes(list) {
   }).filter(Boolean);
 }
 
+function refresh7tv() {
+  const btn = document.getElementById('7tv-refresh-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i data-lucide="refresh-cw"></i>Загрузка...'; if (window.lucide) lucide.createIcons({ el: btn }); }
+  load7tv().finally(() => {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="refresh-cw"></i>Обновить эмоуты'; if (window.lucide) lucide.createIcons({ el: btn }); }
+  });
+}
+
 async function load7tv() {
   const ch = document.getElementById('ch-name').value.trim().toLowerCase();
   if (!ch) return toast('Введи имя канала');
@@ -4769,6 +4786,8 @@ async function load7tv() {
     statusEl.textContent = `${allEmotes.length} эмоутов`;
     renderEmoteGrid();
     toast(`Загружено ${allEmotes.length}`);
+    const refreshBtn = document.getElementById('7tv-refresh-btn');
+    if (refreshBtn) refreshBtn.style.display = '';
   } catch(e) {
     statusEl.textContent = 'Ошибка: ' + e.message;
     toast('Ошибка 7TV: ' + e.message);
@@ -4950,3 +4969,408 @@ window.addEventListener('resize', () => {
 </script>
 </body>
 </html>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// LAYOUT REFERENCE OVERLAYS
+// ═══════════════════════════════════════════════════════════════════════════
+// Zones are stored in stream-coords (0-1920 × 0-1080), displayed in canvas-
+// coords (+ CANVAS_PAD offset). Layout data lives on the server and is shared
+// among all editors. Only modPerm editors can create/edit/delete layouts.
+// Nothing here is ever sent to overlay.html — it is a purely local visual aid.
+
+let allLayouts = [];        // [{id, name, zones:[{id,name,x,y,w,h,color}]}]
+let activeLayoutId = null;  // currently displayed layout id (or null)
+let layoutEditMode = false; // whether the editing mode is active
+let editingLayoutId = null; // which layout is being edited
+let selectedZoneId = null;  // zone selected in edit mode
+// hasMod is declared globally above
+
+// Zone drawing drag state
+let lzDrag = null; // {type:'draw'|'move'|'resize', ...}
+
+const ZONE_COLORS = ['#a855f7','#3b82f6','#22c55e','#ef4444','#f59e0b','#06b6d4','#ec4899','#f97316'];
+
+// ── Data helpers ────────────────────────────────────────────────────────────
+function getActiveLayout() {
+  return allLayouts.find(l => l.id === activeLayoutId) || null;
+}
+function getEditingLayout() {
+  return allLayouts.find(l => l.id === editingLayoutId) || null;
+}
+function zoneCanvasPos(z) {
+  // Zone stored in stream coords → canvas coords
+  return { x: z.x + CANVAS_PAD, y: z.y + CANVAS_PAD, w: z.w, h: z.h };
+}
+
+// ── WS receive ──────────────────────────────────────────────────────────────
+function handleLayoutsUpdate(layouts) {
+  allLayouts = layouts || [];
+  refreshLayoutSelect();
+  renderLayoutOverlay();
+  refreshLayoutManagerList();
+}
+
+// ── Toolbar select ──────────────────────────────────────────────────────────
+function refreshLayoutSelect() {
+  const sel = document.getElementById('layout-select');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">Макет выкл.</option>' +
+    allLayouts.map(l => `<option value="${l.id}">${escLayerName(l.name)}</option>`).join('');
+  // Restore selection if still valid, else turn off
+  if (allLayouts.find(l => l.id === cur)) sel.value = cur;
+  else { sel.value = ''; if (activeLayoutId === cur && cur) { activeLayoutId = null; renderLayoutOverlay(); } }
+}
+
+function onLayoutSelectChange() {
+  const val = document.getElementById('layout-select').value;
+  activeLayoutId = val || null;
+  if (layoutEditMode && editingLayoutId !== activeLayoutId) exitLayoutEditMode();
+  renderLayoutOverlay();
+}
+
+// ── Overlay rendering ───────────────────────────────────────────────────────
+function renderLayoutOverlay() {
+  const ov = document.getElementById('layout-overlay');
+  if (!ov) return;
+  ov.innerHTML = '';
+
+  const layout = layoutEditMode ? getEditingLayout() : getActiveLayout();
+  if (!layout) return;
+
+  (layout.zones || []).forEach(z => {
+    const p = zoneCanvasPos(z);
+    const div = document.createElement('div');
+    div.className = 'lz' + (z.id === selectedZoneId ? ' lz-selected' : '');
+    div.dataset.zid = z.id;
+    div.style.cssText = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px;` +
+      `border-color:${z.color};background:${z.color}22;`;
+
+    const lbl = document.createElement('div');
+    lbl.className = 'lz-label';
+    lbl.style.color = z.color;
+    lbl.textContent = z.name;
+    div.appendChild(lbl);
+
+    if (layoutEditMode && z.id === selectedZoneId) {
+      ['nw','ne','se','sw'].forEach(dir => {
+        const h = document.createElement('div');
+        h.className = 'lz-handle'; h.dataset.dir = dir; h.dataset.zid = z.id;
+        div.appendChild(h);
+      });
+    }
+    ov.appendChild(div);
+  });
+}
+
+// ── Edit mode ───────────────────────────────────────────────────────────────
+function toggleLayoutEditMode() {
+  if (!hasMod) return;
+  if (layoutEditMode) { exitLayoutEditMode(); return; }
+
+  // Need an active layout to edit; if none, open manager to create one
+  if (!activeLayoutId) { openLayoutManager(); return; }
+
+  editingLayoutId = activeLayoutId;
+  layoutEditMode = true;
+  const ov = document.getElementById('layout-overlay');
+  if (ov) ov.classList.add('edit-mode');
+  document.getElementById('layout-edit-btn').style.color = 'var(--accent)';
+  attachLayoutMouseHandlers();
+  renderLayoutOverlay();
+  toast('✏️ Режим редактирования макета — рисуй зоны мышью');
+}
+
+function exitLayoutEditMode() {
+  layoutEditMode = false;
+  editingLayoutId = null;
+  selectedZoneId = null;
+  lzDrag = null;
+  const ov = document.getElementById('layout-overlay');
+  if (ov) ov.classList.remove('edit-mode');
+  const btn = document.getElementById('layout-edit-btn');
+  if (btn) btn.style.color = '';
+  hideZonePopover();
+  renderLayoutOverlay();
+}
+
+// ── Mouse handlers for overlay ──────────────────────────────────────────────
+function canvasCoordFromEvent(e) {
+  // canvasEl uses transform-origin:0 0 with translate+scale transform.
+  // getBoundingClientRect() returns the screen position of the canvas corner.
+  // viewScale is a global — use directly instead of parsing from style string.
+  const rect = canvasEl.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) / viewScale,
+    y: (e.clientY - rect.top) / viewScale
+  };
+}
+
+function attachLayoutMouseHandlers() {
+  const ov = document.getElementById('layout-overlay');
+  if (!ov || ov._hasLayoutHandlers) return;
+  ov._hasLayoutHandlers = true;
+
+  ov.addEventListener('mousedown', e => {
+    if (!layoutEditMode) return;
+    e.stopPropagation();
+    const cc = canvasCoordFromEvent(e);
+
+    // Handle resize
+    if (e.target.classList.contains('lz-handle')) {
+      const zid = e.target.dataset.zid;
+      const layout = getEditingLayout();
+      const z = layout?.zones.find(z => z.id === zid);
+      if (!z) return;
+      lzDrag = { type: 'resize', zid, dir: e.target.dataset.dir,
+        origX: z.x, origY: z.y, origW: z.w, origH: z.h,
+        startCX: cc.x - CANVAS_PAD, startCY: cc.y - CANVAS_PAD };
+      return;
+    }
+
+    // Handle move existing zone
+    if (e.target.classList.contains('lz') || e.target.classList.contains('lz-label')) {
+      const zoneEl = e.target.closest('.lz') || e.target;
+      const zid = zoneEl.dataset.zid;
+      if (!zid) return;
+      const layout = getEditingLayout();
+      const z = layout?.zones.find(z => z.id === zid);
+      if (!z) return;
+      selectedZoneId = zid;
+      lzDrag = { type: 'move', zid,
+        startCX: cc.x - CANVAS_PAD, startCY: cc.y - CANVAS_PAD,
+        origX: z.x, origY: z.y };
+      renderLayoutOverlay();
+      showZonePopover(z, e);
+      return;
+    }
+
+    // Draw new zone on background click
+    selectedZoneId = null;
+    hideZonePopover();
+    renderLayoutOverlay();
+    const sx = cc.x - CANVAS_PAD, sy = cc.y - CANVAS_PAD;
+    lzDrag = { type: 'draw', sx, sy };
+    const ghost = document.getElementById('lz-ghost');
+    ghost.style.cssText = `display:block;left:${cc.x}px;top:${cc.y}px;width:0;height:0`;
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (!lzDrag || !layoutEditMode) return;
+    const cc = canvasCoordFromEvent(e);
+    const cx = cc.x - CANVAS_PAD, cy = cc.y - CANVAS_PAD;
+
+    if (lzDrag.type === 'draw') {
+      const x = Math.min(cx, lzDrag.sx), y = Math.min(cy, lzDrag.sy);
+      const w = Math.abs(cx - lzDrag.sx), h = Math.abs(cy - lzDrag.sy);
+      const ghost = document.getElementById('lz-ghost');
+      ghost.style.left = (x + CANVAS_PAD) + 'px'; ghost.style.top = (y + CANVAS_PAD) + 'px';
+      ghost.style.width = w + 'px'; ghost.style.height = h + 'px';
+      return;
+    }
+
+    const layout = getEditingLayout();
+    const z = layout?.zones.find(z => z.id === lzDrag.zid);
+    if (!z) return;
+
+    if (lzDrag.type === 'move') {
+      z.x = Math.round(lzDrag.origX + cx - lzDrag.startCX);
+      z.y = Math.round(lzDrag.origY + cy - lzDrag.startCY);
+    } else if (lzDrag.type === 'resize') {
+      const dx = Math.round(cx - lzDrag.startCX), dy = Math.round(cy - lzDrag.startCY);
+      const dir = lzDrag.dir;
+      if (dir.includes('e')) z.w = Math.max(20, lzDrag.origW + dx);
+      if (dir.includes('s')) z.h = Math.max(20, lzDrag.origH + dy);
+      if (dir.includes('w')) { z.x = lzDrag.origX + dx; z.w = Math.max(20, lzDrag.origW - dx); }
+      if (dir.includes('n')) { z.y = lzDrag.origY + dy; z.h = Math.max(20, lzDrag.origH - dy); }
+    }
+    renderLayoutOverlay();
+  });
+
+  window.addEventListener('mouseup', e => {
+    if (!lzDrag || !layoutEditMode) return;
+    const cc = canvasCoordFromEvent(e);
+    const cx = cc.x - CANVAS_PAD, cy = cc.y - CANVAS_PAD;
+
+    if (lzDrag.type === 'draw') {
+      document.getElementById('lz-ghost').style.display = 'none';
+      const w = Math.abs(cx - lzDrag.sx), h = Math.abs(cy - lzDrag.sy);
+      if (w > 10 && h > 10) {
+        const layout = getEditingLayout();
+        if (layout) {
+          const usedColors = new Set((layout.zones || []).map(z => z.color));
+          const color = ZONE_COLORS.find(c => !usedColors.has(c)) || ZONE_COLORS[layout.zones.length % ZONE_COLORS.length];
+          const newZone = {
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2,5),
+            name: 'Зона ' + ((layout.zones?.length || 0) + 1),
+            x: Math.round(Math.min(cx, lzDrag.sx)), y: Math.round(Math.min(cy, lzDrag.sy)),
+            w: Math.round(w), h: Math.round(h), color
+          };
+          layout.zones = [...(layout.zones || []), newZone];
+          selectedZoneId = newZone.id;
+          saveCurrentLayout();
+          renderLayoutOverlay();
+          showZonePopover(newZone, e);
+        }
+      }
+    } else {
+      saveCurrentLayout();
+    }
+    lzDrag = null;
+  });
+}
+
+// ── Zone popover ─────────────────────────────────────────────────────────────
+function showZonePopover(z, e) {
+  const pop = document.getElementById('zone-popover');
+  document.getElementById('zone-name-input').value = z.name;
+
+  // Build color swatches
+  const sw = document.getElementById('zone-color-swatches');
+  sw.innerHTML = ZONE_COLORS.map(c => `
+    <div onclick="setZoneColor('${c}')" title="${c}"
+      style="width:22px;height:22px;border-radius:4px;background:${c};cursor:pointer;
+             border:2px solid ${c === z.color ? '#fff' : 'transparent'}"></div>`).join('');
+
+  // Position popover near event
+  pop.style.display = 'block';
+  if (window.lucide) lucide.createIcons({ el: pop });
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let px = e.clientX + 12, py = e.clientY + 12;
+  if (px + 240 > vw) px = e.clientX - 240;
+  if (py + 160 > vh) py = e.clientY - 160;
+  pop.style.left = px + 'px'; pop.style.top = py + 'px';
+}
+
+function hideZonePopover() {
+  document.getElementById('zone-popover').style.display = 'none';
+}
+
+function onZoneNameInput() {
+  if (!selectedZoneId) return;
+  const layout = getEditingLayout();
+  const z = layout?.zones.find(z => z.id === selectedZoneId);
+  if (z) { z.name = document.getElementById('zone-name-input').value; renderLayoutOverlay(); saveCurrentLayout(); }
+}
+
+function setZoneColor(color) {
+  if (!selectedZoneId) return;
+  const layout = getEditingLayout();
+  const z = layout?.zones.find(z => z.id === selectedZoneId);
+  if (z) {
+    z.color = color;
+    const sw = document.getElementById('zone-color-swatches');
+    sw.innerHTML = ZONE_COLORS.map(c => `
+      <div onclick="setZoneColor('${c}')" style="width:22px;height:22px;border-radius:4px;background:${c};cursor:pointer;
+               border:2px solid ${c === color ? '#fff' : 'transparent'}"></div>`).join('');
+    renderLayoutOverlay();
+    saveCurrentLayout();
+  }
+}
+
+function deleteSelectedZone() {
+  if (!selectedZoneId) return;
+  const layout = getEditingLayout();
+  if (layout) {
+    layout.zones = (layout.zones || []).filter(z => z.id !== selectedZoneId);
+    selectedZoneId = null;
+    hideZonePopover();
+    saveCurrentLayout();
+    renderLayoutOverlay();
+  }
+}
+
+// ── Layout manager modal ──────────────────────────────────────────────────────
+function openLayoutManager() {
+  if (!hasMod) return;
+  document.getElementById('layout-manager').style.display = 'flex';
+  if (window.lucide) lucide.createIcons({ el: document.getElementById('layout-manager') });
+  refreshLayoutManagerList();
+}
+
+function closeLayoutManager() {
+  document.getElementById('layout-manager').style.display = 'none';
+}
+
+function refreshLayoutManagerList() {
+  const list = document.getElementById('layout-manager-list');
+  if (!list) return;
+  if (!allLayouts.length) {
+    list.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:4px 0">Нет макетов — создай первый</div>';
+    return;
+  }
+  list.innerHTML = allLayouts.map(l => `
+    <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--surface2);border-radius:6px">
+      <span style="flex:1;font-size:13px">${escLayerName(l.name)}</span>
+      <span style="font-size:11px;color:var(--muted)">${(l.zones||[]).length} зон</span>
+      <button class="btn-xs" onclick="activateAndEditLayout('${l.id}')" title="Редактировать">
+        <i data-lucide="pencil" style="width:12px;height:12px"></i></button>
+      <button class="btn-xs" onclick="deleteLayout('${l.id}')" title="Удалить" style="color:var(--red)">
+        <i data-lucide="trash-2" style="width:12px;height:12px"></i></button>
+    </div>`).join('');
+  if (window.lucide) lucide.createIcons({ el: list });
+}
+
+function activateAndEditLayout(id) {
+  closeLayoutManager();
+  activeLayoutId = id;
+  const sel = document.getElementById('layout-select');
+  if (sel) sel.value = id;
+  editingLayoutId = id;
+  layoutEditMode = true;
+  const ov = document.getElementById('layout-overlay');
+  if (ov) ov.classList.add('edit-mode');
+  document.getElementById('layout-edit-btn').style.color = 'var(--accent)';
+  attachLayoutMouseHandlers();
+  renderLayoutOverlay();
+}
+
+function createNewLayout() {
+  if (!hasMod) return;
+  const name = (document.getElementById('new-layout-name').value || '').trim();
+  if (!name) return toast('Введи название макета');
+  const layout = { id: Date.now().toString(36) + Math.random().toString(36).slice(2,5), name, zones: [] };
+  allLayouts.push(layout);
+  send({ event: 'layouts:save', layout });
+  document.getElementById('new-layout-name').value = '';
+  refreshLayoutSelect();
+  refreshLayoutManagerList();
+  activateAndEditLayout(layout.id);
+}
+
+function deleteLayout(id) {
+  if (!hasMod) return;
+  if (!confirm('Удалить этот макет?')) return;
+  allLayouts = allLayouts.filter(l => l.id !== id);
+  send({ event: 'layouts:delete', id });
+  if (activeLayoutId === id) { activeLayoutId = null; const s = document.getElementById('layout-select'); if (s) s.value = ''; }
+  if (editingLayoutId === id) exitLayoutEditMode();
+  refreshLayoutSelect();
+  refreshLayoutManagerList();
+  renderLayoutOverlay();
+}
+
+function saveCurrentLayout() {
+  const layout = getEditingLayout();
+  if (layout) send({ event: 'layouts:save', layout });
+}
+
+// ── Show edit button only to modPerm editors ─────────────────────────────────
+function applyLayoutEditorAccess(isMod) {
+  const btn = document.getElementById('layout-edit-btn');
+  if (btn) btn.style.display = isMod ? '' : 'none';
+}
+
+// Close popover when clicking outside
+document.addEventListener('mousedown', e => {
+  const pop = document.getElementById('zone-popover');
+  if (pop && pop.style.display !== 'none' && !pop.contains(e.target)) {
+    hideZonePopover();
+  }
+  const mgr = document.getElementById('layout-manager');
+  if (mgr && mgr.style.display !== 'none') {
+    const inner = mgr.querySelector('div');
+    if (inner && !inner.contains(e.target)) closeLayoutManager();
+  }
+});
+</script>
